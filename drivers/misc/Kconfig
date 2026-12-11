@@ -506,6 +506,9 @@ config PCI_ENDPOINT_TEST
            Enable this configuration option to enable the host side test driver
            for PCI Endpoint.
 
+	  battery saver mode is activated in userspace, and provides
+	  functions to check the status of battery saver and to activate
+	  drain battery faster, such as CPU and DDR boosting.
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
@@ -518,4 +521,13 @@ source "drivers/misc/mic/Kconfig"
 source "drivers/misc/genwqe/Kconfig"
 source "drivers/misc/echo/Kconfig"
 source "drivers/misc/cxl/Kconfig"
+source "drivers/misc/aw8697_haptic/Kconfig"
+#ifdef OPLUS_FEATURE_CHG_BASIC
+#ifdef OPLUS_FEATURE_TP_BASIC
+config OPLUS_RF_CABLE_MONITOR
+	bool "OPLUS rf cable monitor system"
+	  Say Y here to enable OPLUS rf cable monitor system support
+#endif /* OPLUS_FEATURE_TP_BASIC */
+#ifdef OPLUS_FEATURE_TP_BASIC
+#endif /* OPLUS_FEATURE_TP_BASIC */
 endmenu

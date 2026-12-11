@@ -16,6 +16,9 @@ config ASHMEM
 
 source "drivers/staging/android/ion/Kconfig"
 
+#ifdef OPLUS_FEATURE_HANS_FREEZE
+        default y if OPLUS_FEATURE_HANS_FREEZE
+#endif /*OPLUS_FEATURE_HANS_FREEZE*/
 endif # if ANDROID
 
 endmenu

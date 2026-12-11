@@ -15,6 +15,7 @@ config DRM_MSM
 	select SND_SOC_HDMI_CODEC if SND_SOC
 	select SYNC_FILE
 	select PM_OPP
+	select MSM_EXT_DISPLAY
 	default y
 	help
 	  DRM/KMS driver for MSM/snapdragon.
@@ -35,6 +36,7 @@ config DRM_MSM_HDMI_HDCP
 	help
 	  Choose this option to enable HDCP state machine
 
+config DRM_MSM_HDMI
 config DRM_MSM_DSI
 	bool "Enable DSI support in MSM DRM driver"
 	depends on DRM_MSM
@@ -45,6 +47,7 @@ config DRM_MSM_DSI
 	  Choose this option if you have a need for MIPI DSI connector
 	  support.
 
+config DRM_MSM_DSI_STAGING
 config DRM_MSM_DSI_PLL
 	bool "Enable DSI PLL driver in MSM DRM"
 	depends on DRM_MSM_DSI && COMMON_CLK
@@ -75,9 +78,18 @@ config DRM_MSM_DSI_28NM_8960_PHY
 	  Choose this option if the 28nm DSI PHY 8960 variant is used on the
 	  platform.
 
+config DRM_MSM_MDP5
+config DRM_MSM_MDP4
+config DRM_MSM_HDCP
+config DRM_SDE_WB
+config DRM_SDE_SHD
+config DRM_SDE_SHP
 config DRM_MSM_DSI_14NM_PHY
 	bool "Enable DSI 14nm PHY driver in MSM DRM (used by MSM8996/APQ8096)"
 	depends on DRM_MSM_DSI
 	default y
 	help
 	  Choose this option if DSI PHY on 8996 is used on the platform.
+config DRM_MSM_KCAL_CTRL
+config DRM_SDE_EVTLOG_DEBUG
+config DRM_SDE_RSC

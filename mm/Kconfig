@@ -757,3 +757,9 @@ config PERCPU_STATS
 	  This feature collects and exposes statistics via debugfs. The
 	  information includes global and per chunk statistics, which can
 	  be used to help understand percpu memory usage.
+#ifdef OPLUS_FEATURE_HEALTHINFO
+#endif /* OPLUS_FEATURE_HEALTHINFO */
+#ifdef OPLUS_FEATURE_MULTI_FREEAREA
+#endif /* OPLUS_FEATURE_MULTI_FREEAREA */
+config OPLUS_MM_HACKS
+	bool "Enable oplus memory management hacks"

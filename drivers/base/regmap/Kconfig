@@ -37,3 +37,4 @@ config REGMAP_MMIO
 
 config REGMAP_IRQ
 	bool
+	  wcd937x and later targets.

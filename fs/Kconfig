@@ -110,6 +110,8 @@ menu "Caches"
 source "fs/fscache/Kconfig"
 source "fs/cachefiles/Kconfig"
 
+#ifdef OPLUS_FEATURE_EXFAT_SUPPORT
+#endif /*OPLUS_FEATURE_EXFAT_SUPPORT*/
 endmenu
 
 if BLOCK
@@ -227,6 +229,7 @@ source "fs/orangefs/Kconfig"
 source "fs/adfs/Kconfig"
 source "fs/affs/Kconfig"
 source "fs/ecryptfs/Kconfig"
+source "fs/sdcardfs/Kconfig"
 source "fs/hfs/Kconfig"
 source "fs/hfsplus/Kconfig"
 source "fs/befs/Kconfig"

@@ -482,4 +482,5 @@ config IR_ZX
 
 endif #RC_DEVICES
 
+config IR_MSM_GENI
 endif #RC_CORE

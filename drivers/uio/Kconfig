@@ -164,4 +164,5 @@ config UIO_HV_GENERIC
 	  to network and storage devices from userspace.
 
 	  If you compile this as a module, it will be called uio_hv_generic.
+config UIO_MSM_SHAREDMEM
 endif

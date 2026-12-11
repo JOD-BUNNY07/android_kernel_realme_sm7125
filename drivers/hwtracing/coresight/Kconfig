@@ -103,4 +103,5 @@ config CORESIGHT_CPU_DEBUG
 	  properly, please refer Documentation/trace/coresight-cpu-debug.txt
 	  for detailed description and the example for usage.
 
+	  subsystem and use Linux drivers to configure rest of trace path.
 endif

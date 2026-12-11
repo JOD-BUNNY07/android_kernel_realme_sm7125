@@ -4,12 +4,45 @@ ccflags-$(CONFIG_DRM_MSM_DSI) += -Idrivers/gpu/drm/msm/dsi
 
 msm-y := \
 	adreno/adreno_device.o \
+msm_drm-$(CONFIG_DRM_SDE_RSC) += sde_rsc.o \
+	sde_rsc_hw.o \
+	sde_rsc_hw_v3.o \
 	adreno/adreno_gpu.o \
 	adreno/a3xx_gpu.o \
 	adreno/a4xx_gpu.o \
 	adreno/a5xx_gpu.o \
 	adreno/a5xx_power.o \
 	hdmi/hdmi.o \
+msm_drm-y := \
+	sde/sde_crtc.o \
+	sde/sde_encoder.o \
+	sde/sde_encoder_phys_vid.o \
+	sde/sde_encoder_phys_cmd.o \
+	sde/sde_irq.o \
+	sde/sde_core_irq.o \
+	sde/sde_core_perf.o \
+	sde/sde_rm.o \
+	sde/sde_kms_utils.o \
+	sde/sde_kms.o \
+	sde/sde_plane.o \
+	sde/sde_connector.o \
+	sde/sde_color_processing.o \
+	sde/sde_vbif.o \
+	sde_io_util.o \
+	sde/sde_hw_reg_dma_v1_color_proc.o \
+	sde/sde_hw_color_proc_v4.o \
+	sde/sde_hw_ad4.o \
+	sde_edid_parser.o \
+	sde_hdcp_1x.o \
+	sde_hdcp_2x.o \
+	sde_dbg.o \
+	sde_dbg_evtlog.o \
+msm_drm-$(CONFIG_DRM_MSM_KCAL_CTRL) += sde/sde_hw_kcal_ctrl.o
+msm_drm-$(CONFIG_DRM_MSM_HDMI) += hdmi/hdmi.o \
+ccflags-y += -Idrivers/gpu/drm/msm/oplus
+ccflags-$(CONFIG_DRM_MSM_DSI_PLL) += -Idrivers/gpu/drm/msm/dsi
+ccflags-$(CONFIG_DRM_SDE_SHD) += -Idrivers/gpu/drm/msm/shd
+ccflags-$(CONFIG_DRM_SDE_SHP) += -Idrivers/gpu/drm/msm/shp
 	hdmi/hdmi_audio.o \
 	hdmi/hdmi_bridge.o \
 	hdmi/hdmi_connector.o \
@@ -19,14 +52,18 @@ msm-y := \
 	hdmi/hdmi_phy_8x60.o \
 	hdmi/hdmi_phy_8x74.o \
 	edp/edp.o \
+msm_drm-$(CONFIG_DRM_MSM_EDP) += edp/edp.o \
 	edp/edp_aux.o \
 	edp/edp_bridge.o \
 	edp/edp_connector.o \
 	edp/edp_ctrl.o \
 	edp/edp_phy.o \
 	mdp/mdp_format.o \
+msm_drm-$(CONFIG_DRM_MSM_MDP5) += mdp/mdp_format.o \
 	mdp/mdp_kms.o \
 	mdp/mdp4/mdp4_crtc.o \
+msm_drm-y += adreno/adreno_device.o \
+	adreno/a5xx_power.o
 	mdp/mdp4/mdp4_dtv_encoder.o \
 	mdp/mdp4/mdp4_lcdc_encoder.o \
 	mdp/mdp4/mdp4_lvds_connector.o \
@@ -44,6 +81,7 @@ msm-y := \
 	mdp/mdp5/mdp5_mixer.o \
 	mdp/mdp5/mdp5_plane.o \
 	mdp/mdp5/mdp5_smp.o \
+msm_drm-$(CONFIG_DRM_MSM_DSI_STAGING) += dsi-staging/dsi_phy.o \
 	msm_atomic.o \
 	msm_debugfs.o \
 	msm_drv.o \
@@ -68,6 +106,14 @@ msm-$(CONFIG_COMMON_CLK) += hdmi/hdmi_phy_8996.o
 msm-$(CONFIG_DRM_MSM_HDMI_HDCP) += hdmi/hdmi_hdcp.o
 
 msm-$(CONFIG_DRM_MSM_DSI) += dsi/dsi.o \
+msm_drm-$(CONFIG_DRM_MSM_MDP4) += mdp/mdp4/mdp4_crtc.o \
+msm_drm-$(CONFIG_DRM_FBDEV_EMULATION) += msm_fbdev.o
+msm_drm-$(CONFIG_SYNC_FILE) += sde/sde_fence.o
+msm_drm-$(CONFIG_DRM_MSM_MDP4) += mdp/mdp4/mdp4_lvds_pll.o
+msm_drm-$(CONFIG_DRM_MSM_HDMI) += hdmi/hdmi_pll_8960.o
+msm_drm-$(CONFIG_DRM_MSM_HDMI) += hdmi/hdmi_phy_8996.o
+msm_drm-$(CONFIG_DRM_MSM_HDMI_HDCP) += hdmi/hdmi_hdcp.o
+msm_drm-$(CONFIG_DRM_MSM_DSI) += dsi/dsi.o \
 			mdp/mdp4/mdp4_dsi_encoder.o \
 			dsi/dsi_cfg.o \
 			dsi/dsi_host.o \
@@ -80,11 +126,71 @@ msm-$(CONFIG_DRM_MSM_DSI_20NM_PHY) += dsi/phy/dsi_phy_20nm.o
 msm-$(CONFIG_DRM_MSM_DSI_28NM_8960_PHY) += dsi/phy/dsi_phy_28nm_8960.o
 msm-$(CONFIG_DRM_MSM_DSI_14NM_PHY) += dsi/phy/dsi_phy_14nm.o
 
+msm_drm-$(CONFIG_DRM_MSM_DSI_28NM_PHY) += dsi/phy/dsi_phy_28nm.o
+msm_drm-$(CONFIG_DRM_MSM_DSI_20NM_PHY) += dsi/phy/dsi_phy_20nm.o
+msm_drm-$(CONFIG_DRM_MSM_DSI_28NM_8960_PHY) += dsi/phy/dsi_phy_28nm_8960.o
+msm_drm-$(CONFIG_DRM_MSM_DSI_14NM_PHY) += dsi/phy/dsi_phy_14nm.o
 ifeq ($(CONFIG_DRM_MSM_DSI_PLL),y)
 msm-y += dsi/pll/dsi_pll.o
 msm-$(CONFIG_DRM_MSM_DSI_28NM_PHY) += dsi/pll/dsi_pll_28nm.o
 msm-$(CONFIG_DRM_MSM_DSI_28NM_8960_PHY) += dsi/pll/dsi_pll_28nm_8960.o
 msm-$(CONFIG_DRM_MSM_DSI_14NM_PHY) += dsi/pll/dsi_pll_14nm.o
+msm_drm-y += dsi/pll/dsi_pll.o
+msm_drm-$(CONFIG_DRM_MSM_DSI_28NM_PHY) += dsi/pll/dsi_pll_28nm.o
+msm_drm-$(CONFIG_DRM_MSM_DSI_28NM_8960_PHY) += dsi/pll/dsi_pll_28nm_8960.o
+msm_drm-$(CONFIG_DRM_MSM_DSI_14NM_PHY) += dsi/pll/dsi_pll_14nm.o
 endif
 
 obj-$(CONFIG_DRM_MSM)	+= msm.o
+msm_drm-$(CONFIG_DSI_PARSER) += dsi-staging/dsi_parser.o
+msm_drm-$(CONFIG_DRM_MSM_DSI_PLL) += dsi/pll/dsi_pll.o \
+msm_drm-$(CONFIG_DRM_MSM) += \
+	sde/sde_hw_catalog.o \
+	sde/sde_hw_cdm.o \
+	sde/sde_hw_dspp.o \
+	sde/sde_hw_intf.o \
+	sde/sde_hw_lm.o \
+	sde/sde_hw_ctl.o \
+	sde/sde_hw_util.o \
+	sde/sde_hw_sspp.o \
+	sde/sde_hw_wb.o \
+	sde/sde_hw_rot.o \
+	sde/sde_hw_pingpong.o \
+	sde/sde_hw_top.o \
+	sde/sde_hw_interrupts.o \
+	sde/sde_hw_vbif.o \
+	sde/sde_hw_blk.o \
+	sde/sde_formats.o \
+	sde_power_handle.o \
+	sde/sde_hw_color_processing_v1_7.o \
+	sde/sde_reg_dma.o \
+	sde/sde_hw_reg_dma_v1.o \
+	sde/sde_hw_dsc.o \
+	sde/sde_hw_ds.o \
+	sde/sde_hw_qdss.o
+msm_drm-$(CONFIG_DRM_SDE_WB) += sde/sde_wb.o \
+	sde/sde_encoder_phys_wb.o
+msm_drm-$(CONFIG_DRM_SDE_SHD) += shd/shd_drm.o \
+	shd/sde_encoder_phys_shd.o
+msm_drm-$(CONFIG_DRM_SDE_SHP) += shp/shp_drm.o
+msm_drm-$(CONFIG_DRM_MSM) += \
+	msm_gem_vma.o\
+	msm_smmu.o \
+	msm_ringbuffer.o \
+	msm_prop.o \
+	msm_debugfs.o
+msm_drm-y += oplus/oppo_mm_kevent_fb.o \
+	oplus/oppo_mm_kevent.o \
+	oplus/oppo_dsi_support.o \
+	oplus/oppo_display_private_api.o \
+	oplus/oppo_dc_diming.o \
+	oplus/oppo_onscreenfingerprint.o \
+	oplus/oppo_aod.o \
+	oplus/oppo_ffl.o \
+	oplus/oppo_display_panel.o \
+	oplus/oppo_display_panel_power.o \
+	oplus/oppo_display_panel_seed.o \
+	oplus/oppo_display_panel_common.o \
+	oplus/oppo_display_panel_hbm.o
+msm_drm-y += oplus/oplus_display_panel_cabc.o
+obj-$(CONFIG_DRM_MSM)	+= msm_drm.o

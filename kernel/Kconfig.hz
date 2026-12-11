@@ -39,6 +39,7 @@ choice
 	 on SMP and NUMA systems and exactly dividing by both PAL and
 	 NTSC frame rates for video and multimedia work.
 
+	 consumption and sacrificing the battery life on laptops.
 	config HZ_1000
 		bool "1000 HZ"
 	help

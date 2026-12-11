@@ -196,3 +196,39 @@ config MSM_MMCC_8996
 	  Support for the multimedia clock controller on msm8996 devices.
 	  Say Y if you want to support multimedia devices such as display,
 	  graphics, video encode/decode, camera, etc.
+config MSM_GCC_660
+config MSM_GPUCC_660
+	select MSM_GCC_660
+config MSM_MMCC_660
+	select MSM_GCC_660
+config MSM_CLK_AOP_QMP
+	depends on COMMON_CLK_QCOM && MSM_QMP
+	  subsystems via QMP mailboxes.
+config MSM_GCC_SM8150
+config MSM_NPUCC_SM8150
+config MSM_SCC_SM8150
+config MSM_VIDEOCC_SM8150
+config MSM_CAMCC_SM8150
+config MSM_DISPCC_SM8150
+config MSM_DEBUGCC_SM8150
+config MSM_CLK_RPMH
+	  SoCs. It accepts requests from other hardware subsystems via RSC.
+config MSM_GPUCC_SM8150
+config MSM_GCC_SDMSHRIKE
+config MSM_CAMCC_SDMSHRIKE
+config MSM_DEBUGCC_SDMSHRIKE
+config MSM_GCC_SM6150
+config MSM_GPUCC_SM6150
+config MSM_VIDEOCC_SM6150
+config MSM_DEBUGCC_SM6150
+config MSM_CAMCC_SM6150
+config MSM_DISPCC_SM6150
+config MSM_SCC_SM6150
+config MSM_CAMCC_SDMMAGPIE
+config MSM_DISPCC_SDMMAGPIE
+config MSM_GCC_SDMMAGPIE
+config MSM_VIDEOCC_SDMMAGPIE
+config MSM_NPUCC_SDMMAGPIE
+config MSM_GPUCC_SDMMAGPIE
+config MSM_DEBUGCC_SDMMAGPIE
+	depends on COMMON_CLK_QCOM && MSM_HAB

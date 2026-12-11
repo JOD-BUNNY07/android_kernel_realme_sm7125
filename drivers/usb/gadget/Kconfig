@@ -215,6 +215,7 @@ config USB_F_PRINTER
 config USB_F_TCM
 	tristate
 
+config USB_F_RMNET_BAM
 # this first set of drivers all depend on bulk-capable hardware.
 
 config USB_CONFIGFS
@@ -308,6 +309,9 @@ config USB_CONFIGFS_RNDIS
 	   XP, you'll need to download drivers from Microsoft's website; a URL
 	   is given in comments found in that info file.
 
+config USB_CONFIGFS_RMNET_BAM
+	bool "RMNET_BAM"
+	select USB_F_RMNET_BAM
 config USB_CONFIGFS_EEM
 	bool "Ethernet Emulation Model (EEM)"
 	depends on USB_CONFIGFS

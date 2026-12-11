@@ -575,6 +575,7 @@ config DEVPORT
 
 source "drivers/s390/char/Kconfig"
 
+config MSM_SMD_PKT
 config TILE_SROM
 	tristate "Character-device access via hypervisor to the Tilera SPI ROM"
 	depends on TILE
@@ -588,6 +589,11 @@ config TILE_SROM
 
 source "drivers/char/xillybus/Kconfig"
 
+config MSM_FASTCVPD
+	  to exit gracefully in case video and cdsp subsystems crash.
+config MSM_ADSPRPC
+config MSM_RDBG
+	  stub running on peripheral subsystems such as the ADSP, MODEM etc.
 config RANDOM_TRUST_CPU
 	bool "Initialize RNG using CPU RNG instructions"
 	default y

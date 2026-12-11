@@ -16,6 +16,8 @@ menuconfig HW_RANDOM
 	  These hardware random number generators do feed into the
 	  kernel's random number generator entropy pool.
 
+config HW_RANDOM_MSM_LEGACY
+	  module will be called msm_rng.
 	  If unsure, say Y.
 
 if HW_RANDOM

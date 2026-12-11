@@ -3,6 +3,8 @@
 #
 menu "Qualcomm SoC drivers"
 
+	  hotplug subsystem and AOP which hot adds or removes memory blocks and
+	  cpu subsystem to an allocated buffer. This allows for analysis of the
 config QCOM_GLINK_SSR
 	tristate "Qualcomm Glink SSR driver"
 	depends on RPMSG
@@ -35,6 +37,12 @@ config QCOM_PM
 	  modes. It interface with various system drivers to put the cores in
 	  low power modes.
 
+config QCOM_QMI_RMNET
+	depends on RMNET
+	  Helper for handling interfaces between kernel clients and rmnet
+	  driver. It enables the rmnet driver to create/delete DFC/WDA
+	depends on QCOM_QMI_RMNET
+	depends on QCOM_QMI_RMNET
 config QCOM_SMEM
 	tristate "Qualcomm Shared Memory Manager (SMEM)"
 	depends on ARCH_QCOM
@@ -44,6 +52,7 @@ config QCOM_SMEM
 	  The driver provides an interface to items in a heap shared among all
 	  processors in a Qualcomm platform.
 
+config MSM_APM
 config QCOM_SMD_RPM
 	tristate "Qualcomm Resource Power Manager (RPM) over SMD"
 	depends on ARCH_QCOM
@@ -59,6 +68,10 @@ config QCOM_SMD_RPM
 	  Say M here if you want to include support for the Qualcomm RPM as a
 	  module. This will build a module called "qcom-smd-rpm".
 
+config MSM_SPM
+config MSM_L2_SPM
+	  subsystems to register respective dump regions. At the time
+config MSM_DEBUG_LAR_UNLOCK
 config QCOM_SMEM_STATE
 	bool
 
@@ -86,4 +99,90 @@ config QCOM_WCNSS_CTRL
 	  Client driver for the WCNSS_CTRL SMD channel, used to download nv
 	  firmware to a newly booted WCNSS chip.
 
+config MSM_SERVICE_LOCATOR
+	  to what process domain exports the service, and which subsystem
+config MSM_SERVICE_NOTIFIER
+	depends on MSM_SERVICE_LOCATOR && MSM_SUBSYSTEM_RESTART
+config MSM_SUBSYSTEM_RESTART
+         This option enables the MSM subsystem restart framework.
+         The MSM subsystem restart framework provides support to boot,
+         shutdown, and restart subsystems with a reference counted API.
+config MSM_PIL
+config MSM_SYSMON_GLINK_COMM
+       depends on MSM_GLINK && MSM_SUBSYSTEM_RESTART
+         subsystems within the SoC about other subsystems' power-up/down
+config MSM_SYSMON_QMI_COMM
+       depends on QCOM_QMI_HELPERS && MSM_SUBSYSTEM_RESTART
+         subsystems within the SoC about other subsystems' power-up/down
+config MSM_PIL_SSR_GENERIC
+       depends on MSM_PIL && MSM_SUBSYSTEM_RESTART
+         interrupt for the subsystem and restarts it on a watchdog bite
+config MSM_PIL_MSS_QDSP6V5
+       depends on MSM_PIL && MSM_SUBSYSTEM_RESTART
+         in modem subsystems. If you would like to make or receive phone
+	  subsystems through sysmon, and prior to sending notifications
+	  subsystem notifier framework for a particular subsystem. This
+	  the start and end of SSR notifications through the subsystem
+	  Trigger a kernel panic when communication between subsystems
+	  if invoking the callbacks registered with a particular subsystem's
+	  notifications by the subsystem notifier framework is taking too long.
+config MSM_BOOT_STATS
+config MSM_BOOT_TIME_MARKER
+        depends on MSM_BOOT_STATS
+config MSM_CORE_HANG_DETECT
+config MSM_GLADIATOR_HANG_DETECT
+config MSM_GLADIATOR_ERP
+	depends on MSM_GLADIATOR_ERP
+config MSM_REMOTEQDSS
+	  subsystem. This module is responsible for communicating WLAN on/off
+config MSM_SPSS_UTILS
+	depends on MSM_PIL
+config MSM_SPCOM
+	  It is using glink as the transport layer, which provides multiple
+config MSM_TZ_SMMU
+	  interrupt from a remote subsystem directed towards Qualcomm
+	  creating the glink transports when remote proc is disabled.
+	  some glink packets channel.
+config MSM_JTAGV8
+config MSM_CDSP_LOADER
+config MSM_EVENT_TIMER
+config MSM_AVTIMER
+config MSM_PM
+	select MSM_IDLE_STATS
+config MSM_PM_LEGACY
+	select MSM_IDLE_STATS if DEBUG_FS
+config MSM_NOPM
+config MSM_QBT1000
+#ifdef OPLUS_ARCH_EXTENDS
+#endif /* OPLUS_ARCH_EXTENDS */
+if (MSM_PM || MSM_PM_LEGACY)
+menuconfig MSM_IDLE_STATS
+	  and export them in proc/msm_pm_stats. User can read
+if MSM_IDLE_STATS
+config MSM_IDLE_STATS_FIRST_BUCKET
+config MSM_IDLE_STATS_BUCKET_SHIFT
+config MSM_IDLE_STATS_BUCKET_COUNT
+config MSM_SUSPEND_STATS_FIRST_BUCKET
+endif # MSM_IDLE_STATS
+endif # MSM_PM || MSM_PM_LEGACY
+source "drivers/soc/qcom/rmnet_ctl/Kconfig"
+config MSM_PERFORMANCE
+config MSM_DRM_NOTIFY
+	  This driver can register and receive notification for MSM_DRM
+config MSM_DRM_TECHPACK
+	bool "Enable MSM DRM from techpack"
+	select MSM_EXT_DISPLAY
+	select MSM_DRM_NOTIFY
+	  from external techpack, and is mutually exclusive with builtin
+	  are sent through the smp2p framework.
+	  Cx ipeak HW module is used to limit the current drawn by various subsystem
+config MSM_BAM_DMUX
+        config MSM_BGCOM_INTERFACE
+        depends on MSM_BGCOM
+        config MSM_BGCOM
+config MSM_BGRSB
+config MSM_BGRSB_RPMSG
+	depends on MSM_BGRSB
+config MSM_PIL_SSR_BG
+	depends on MSM_PIL && MSM_SUBSYSTEM_RESTART
 endmenu

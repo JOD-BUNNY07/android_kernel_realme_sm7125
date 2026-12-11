@@ -1,3 +1,4 @@
+	  Useful for NAND drivers that do not use the NAND subsystem but
 config MTD_NAND_ECC
 	tristate
 

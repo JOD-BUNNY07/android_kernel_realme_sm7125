@@ -209,4 +209,6 @@ source "drivers/tee/Kconfig"
 
 source "drivers/mux/Kconfig"
 
+#ifdef OPLUS_NFC_BRINGUP
+#endif /*OPLUS_NFC_BRINGUP*/
 endmenu

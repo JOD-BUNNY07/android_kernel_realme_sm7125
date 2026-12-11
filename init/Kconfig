@@ -321,6 +321,7 @@ config AUDITSYSCALL
 	def_bool y
 	depends on AUDIT && HAVE_ARCH_AUDITSYSCALL
 
+	  can be used independently or with another kernel subsystem,
 config AUDIT_WATCH
 	def_bool y
 	depends on AUDITSYSCALL

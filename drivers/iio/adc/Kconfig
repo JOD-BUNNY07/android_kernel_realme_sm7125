@@ -594,6 +594,10 @@ config QCOM_SPMI_VADC
 	  To compile this driver as a module, choose M here: the module will
 	  be called qcom-spmi-vadc.
 
+	  PMIC die temperature, charger temperature, battery current, USB voltage
+	  The TADC provides battery temperature, skin temperature,
+	  die temperature, battery voltage, battery current, input voltage,
+	  and supports clients to read batt_id, batt_therm, PMIC die
 config RCAR_GYRO_ADC
 	tristate "Renesas R-Car GyroADC driver"
 	depends on ARCH_RCAR_GEN2 || (ARM && COMPILE_TEST)
@@ -892,4 +896,5 @@ config XILINX_XADC
 	  The driver can also be build as a module. If so, the module will be called
 	  xilinx-xadc.
 
+config OPLUS_SM8150R_CHARGER
 endmenu

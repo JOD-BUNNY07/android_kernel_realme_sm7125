@@ -21,4 +21,5 @@ config QRTR_SMD
 	  Say Y here to support SMD based ipcrouter channels.  SMD is the
 	  most common transport for IPC Router.
 
+	depends on MSM_MHI_DEV || (COMPILE_TEST && MSM_MHI_DEV=n)
 endif # QRTR

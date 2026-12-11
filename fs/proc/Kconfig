@@ -81,3 +81,5 @@ config PROC_CHILDREN
 
 	  Say Y if you are running any user-space software which takes benefit from
 	  this interface. For example, rkt is such a piece of software.
+#ifdef OPLUS_FEATURE_HEALTHINFO
+#endif /* OPLUS_FEATURE_HEALTHINFO */

@@ -25,6 +25,7 @@ dts-dirs += xilinx
 dts-dirs += lg
 dts-dirs += zte
 
+#ifdef VENDOR_EDIT
 subdir-y	:= $(dts-dirs)
 
 dtstree		:= $(srctree)/$(src)

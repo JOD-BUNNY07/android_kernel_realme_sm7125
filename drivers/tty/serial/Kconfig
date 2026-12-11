@@ -1099,6 +1099,14 @@ config SERIAL_MSM_CONSOLE
 	select SERIAL_CORE_CONSOLE
 	select SERIAL_EARLYCON
 
+	select SERIAL_MSM_CONSOLE
+config SERIAL_MSM_GENI
+config SERIAL_MSM_GENI_CONSOLE
+	depends on SERIAL_MSM_GENI=y
+config SERIAL_MSM_HS
+	  called msm_serial_hs.
+config SERIAL_MSM_WITH_HALF_SAMPLING
+	depends on SERIAL_MSM_GENI
 config SERIAL_VT8500
 	bool "VIA VT8500 on-chip serial port support"
 	depends on ARCH_VT8500

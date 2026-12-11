@@ -85,6 +85,7 @@ config INET
 	  Short answer: say Y.
 
 if INET
+source "net/wireguard/Kconfig"
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
@@ -233,6 +234,8 @@ source "net/l3mdev/Kconfig"
 source "net/qrtr/Kconfig"
 source "net/ncsi/Kconfig"
 
+source "net/rmnet_data/Kconfig"
+source "net/rmnet_usb/Kconfig"
 config RPS
 	bool
 	depends on SMP && SYSFS
