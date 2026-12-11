@@ -19,7 +19,6 @@
 
 #include <linux/cpu.h>
 #include <linux/cpufreq.h>
-#include <linux/cpufreq_times.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/init.h>
@@ -30,9 +29,6 @@
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
 #include <linux/tick.h>
-#include <linux/sched/topology.h>
-#include <linux/sched/sysctl.h>
-
 #include <trace/events/power.h>
 
 static LIST_HEAD(cpufreq_policy_list);
@@ -180,7 +176,7 @@ int cpufreq_generic_init(struct cpufreq_policy *policy,
 
 	ret = cpufreq_table_validate_and_show(policy, table);
 	if (ret) {
-		pr_debug("%s: invalid frequency table: %d\n", __func__, ret);
+		pr_err("%s: invalid frequency table: %d\n", __func__, ret);
 		return ret;
 	}
 
@@ -204,20 +200,12 @@ struct cpufreq_policy *cpufreq_cpu_get_raw(unsigned int cpu)
 }
 EXPORT_SYMBOL_GPL(cpufreq_cpu_get_raw);
 
-#ifdef OPLUS_FEATURE_HEALTHINFO
-struct list_head *get_cpufreq_policy_list(void)
-{
-	return &cpufreq_policy_list;
-}
-EXPORT_SYMBOL(get_cpufreq_policy_list);
-#endif /* OPLUS_FEATURE_HEALTHINFO */
-
 unsigned int cpufreq_generic_get(unsigned int cpu)
 {
 	struct cpufreq_policy *policy = cpufreq_cpu_get_raw(cpu);
 
 	if (!policy || IS_ERR(policy->clk)) {
-		pr_debug("%s: No %s associated to cpu: %d\n",
+		pr_err("%s: No %s associated to cpu: %d\n",
 		       __func__, policy ? "clk" : "policy", cpu);
 		return 0;
 	}
@@ -244,7 +232,7 @@ struct cpufreq_policy *cpufreq_cpu_get(unsigned int cpu)
 	struct cpufreq_policy *policy = NULL;
 	unsigned long flags;
 
-	if (cpu >= nr_cpu_ids)
+	if (WARN_ON(cpu >= nr_cpu_ids))
 		return NULL;
 
 	/* get the cpufreq driver */
@@ -351,7 +339,6 @@ static void __cpufreq_notify_transition(struct cpufreq_policy *policy,
 			 (unsigned long)freqs->new, (unsigned long)freqs->cpu);
 		trace_cpu_frequency(freqs->new, freqs->cpu);
 		cpufreq_stats_record_transition(policy, freqs->new);
-		cpufreq_times_record_transition(policy, freqs->new);
 		srcu_notifier_call_chain(&cpufreq_transition_notifier_list,
 				CPUFREQ_POSTCHANGE, freqs);
 		if (likely(policy) && likely(policy->cpu == freqs->cpu))
@@ -448,12 +435,12 @@ static void cpufreq_list_transition_notifiers(void)
 {
 	struct notifier_block *nb;
 
-	pr_debug("Registered transition notifiers:\n");
+	pr_info("Registered transition notifiers:\n");
 
 	mutex_lock(&cpufreq_transition_notifier_list.mutex);
 
 	for (nb = cpufreq_transition_notifier_list.head; nb; nb = nb->next)
-		pr_debug("%pF\n", nb->notifier_call);
+		pr_info("%pF\n", nb->notifier_call);
 
 	mutex_unlock(&cpufreq_transition_notifier_list.mutex);
 }
@@ -582,7 +569,7 @@ static ssize_t store_boost(struct kobject *kobj, struct kobj_attribute *attr,
 		return -EINVAL;
 
 	if (cpufreq_boost_trigger_state(enable)) {
-		pr_debug("%s: Cannot %s BOOST!\n",
+		pr_err("%s: Cannot %s BOOST!\n",
 		       __func__, enable ? "enable" : "disable");
 		return -EINVAL;
 	}
@@ -666,39 +653,10 @@ static ssize_t show_##file_name				\
 }
 
 show_one(cpuinfo_min_freq, cpuinfo.min_freq);
+show_one(cpuinfo_max_freq, cpuinfo.max_freq);
 show_one(cpuinfo_transition_latency, cpuinfo.transition_latency);
 show_one(scaling_min_freq, min);
 show_one(scaling_max_freq, max);
-
-unsigned int cpuinfo_max_freq_cached;
-
-static bool should_use_cached_freq(int cpu)
-{
-	/* This is a safe check. may not be needed */
-	if (!cpuinfo_max_freq_cached)
-		return false;
-
-	/*
-	 * perfd already configure sched_lib_mask_force to
-	 * 0xf0 from user space. so re-using it.
-	 */
-	if (!(BIT(cpu) & sched_lib_mask_force))
-		return false;
-
-	return is_sched_lib_based_app(current->pid);
-}
-
-static ssize_t show_cpuinfo_max_freq(struct cpufreq_policy *policy, char *buf)
-{
-	unsigned int freq = policy->cpuinfo.max_freq;
-
-	if (should_use_cached_freq(policy->cpu))
-		freq = cpuinfo_max_freq_cached << 1;
-	else
-		freq = policy->cpuinfo.max_freq;
-
-	return scnprintf(buf, PAGE_SIZE, "%u\n", freq);
-}
 
 __weak unsigned int arch_freq_get_on_cpu(int cpu)
 {
@@ -721,7 +679,6 @@ static ssize_t show_scaling_cur_freq(struct cpufreq_policy *policy, char *buf)
 	return ret;
 }
 
-extern int kp_active_mode(void);
 static int cpufreq_set_policy(struct cpufreq_policy *policy,
 				struct cpufreq_policy *new_policy);
 
@@ -735,15 +692,9 @@ static ssize_t store_##file_name					\
 	int ret, temp;							\
 	struct cpufreq_policy new_policy;				\
 									\
-	if (kp_active_mode() == 1)					\
-		return count;						\
-									\
 	memcpy(&new_policy, policy, sizeof(*policy));			\
 	new_policy.min = policy->user_policy.min;			\
 	new_policy.max = policy->user_policy.max;			\
-									\
-	new_policy.min = new_policy.user_policy.min;			\
-	new_policy.max = new_policy.user_policy.max;			\
 									\
 	ret = sscanf(buf, "%u", &new_policy.object);			\
 	if (ret != 1)							\
@@ -798,13 +749,6 @@ static ssize_t store_scaling_governor(struct cpufreq_policy *policy,
 	int ret;
 	char	str_governor[16];
 	struct cpufreq_policy new_policy;
-	
-	/*
-	 * Force the LITTLE CPU cluster to use the default govenor (performance)
-	 * because keeping it at its maximum frequency is best.
-	 */
-	if (cpumask_test_cpu(policy->cpu, cpu_lp_mask))
-		return count;	
 
 	memcpy(&new_policy, policy, sizeof(*policy));
 
@@ -928,20 +872,6 @@ static ssize_t show_bios_limit(struct cpufreq_policy *policy, char *buf)
 	return sprintf(buf, "%u\n", policy->cpuinfo.max_freq);
 }
 
-#ifdef OPLUS_FEATURE_HEALTHINFO
-//Jiheng.Xie@TECH.BSP.Performance,2019-07-29,add for cpufreq limit info
-#ifdef CONFIG_OPPO_HEALTHINFO
-static ssize_t show_freq_change_info(struct cpufreq_policy *policy, char *buf)
-{
-	ssize_t i = 0;
-
-	i += sprintf(buf, "%u,%s\n", policy->org_max, policy->change_comm);
-
-	return i;
-}
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
-
 cpufreq_freq_attr_ro_perm(cpuinfo_cur_freq, 0400);
 cpufreq_freq_attr_ro(cpuinfo_min_freq);
 cpufreq_freq_attr_ro(cpuinfo_max_freq);
@@ -952,12 +882,6 @@ cpufreq_freq_attr_ro(scaling_cur_freq);
 cpufreq_freq_attr_ro(bios_limit);
 cpufreq_freq_attr_ro(related_cpus);
 cpufreq_freq_attr_ro(affected_cpus);
-#ifdef OPLUS_FEATURE_HEALTHINFO
-//Jiheng.Xie@TECH.BSP.Performance,2019-07-29,add for cpufreq limit info
-#ifdef CONFIG_OPPO_HEALTHINFO
-cpufreq_freq_attr_ro(freq_change_info);
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
 cpufreq_freq_attr_rw(scaling_min_freq);
 cpufreq_freq_attr_rw(scaling_max_freq);
 cpufreq_freq_attr_rw(scaling_governor);
@@ -975,12 +899,6 @@ static struct attribute *default_attrs[] = {
 	&scaling_driver.attr,
 	&scaling_available_governors.attr,
 	&scaling_setspeed.attr,
-#ifdef OPLUS_FEATURE_HEALTHINFO
-//Jiheng.Xie@TECH.BSP.Performance,2019-07-29,add for cpufreq limit info
-#ifdef CONFIG_OPPO_HEALTHINFO
-	&freq_change_info.attr,
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
 	NULL
 };
 
@@ -1152,8 +1070,7 @@ static int cpufreq_add_policy_cpu(struct cpufreq_policy *policy, unsigned int cp
 	if (has_target()) {
 		ret = cpufreq_start_governor(policy);
 		if (ret)
-			pr_debug("%s: Failed to start governor for CPU%u, policy CPU%u\n",
-			       __func__, cpu, policy->cpu);
+			pr_err("%s: Failed to start governor\n", __func__);
 	}
 	up_write(&policy->rwsem);
 	return ret;
@@ -1328,7 +1245,7 @@ static int cpufreq_online(unsigned int cpu)
 	if (cpufreq_driver->get && !cpufreq_driver->setpolicy) {
 		policy->cur = cpufreq_driver->get(policy->cpu);
 		if (!policy->cur) {
-			pr_debug("%s: ->get() failed\n", __func__);
+			pr_err("%s: ->get() failed\n", __func__);
 			goto out_exit_policy;
 		}
 	}
@@ -1379,7 +1296,6 @@ static int cpufreq_online(unsigned int cpu)
 			goto out_exit_policy;
 
 		cpufreq_stats_create_table(policy);
-		cpufreq_times_create_policy(policy);
 
 		write_lock_irqsave(&cpufreq_driver_lock, flags);
 		list_add(&policy->policy_list, &cpufreq_policy_list);
@@ -1388,7 +1304,7 @@ static int cpufreq_online(unsigned int cpu)
 
 	ret = cpufreq_init_policy(policy);
 	if (ret) {
-		pr_debug("%s: Failed to initialize policy for cpu: %d (%d)\n",
+		pr_err("%s: Failed to initialize policy for cpu: %d (%d)\n",
 		       __func__, cpu, ret);
 		/* cpufreq_policy_free() will notify based on this */
 		new_policy = false;
@@ -1483,7 +1399,7 @@ static int cpufreq_offline(unsigned int cpu)
 		if (has_target()) {
 			ret = cpufreq_start_governor(policy);
 			if (ret)
-				pr_debug("%s: Failed to start governor\n", __func__);
+				pr_err("%s: Failed to start governor\n", __func__);
 		}
 
 		goto unlock;
@@ -1706,7 +1622,7 @@ int cpufreq_generic_suspend(struct cpufreq_policy *policy)
 	ret = __cpufreq_driver_target(policy, policy->suspend_freq,
 			CPUFREQ_RELATION_H);
 	if (ret)
-		pr_debug("%s: unable to set suspend-freq: %u. err: %d\n",
+		pr_err("%s: unable to set suspend-freq: %u. err: %d\n",
 				__func__, policy->suspend_freq, ret);
 
 	return ret;
@@ -1741,7 +1657,7 @@ void cpufreq_suspend(void)
 		}
 
 		if (cpufreq_driver->suspend && cpufreq_driver->suspend(policy))
-			pr_debug("%s: Failed to suspend driver: %p\n", __func__,
+			pr_err("%s: Failed to suspend driver: %p\n", __func__,
 				policy);
 	}
 
@@ -1775,7 +1691,7 @@ void cpufreq_resume(void)
 
 	for_each_active_policy(policy) {
 		if (cpufreq_driver->resume && cpufreq_driver->resume(policy)) {
-			pr_debug("%s: Failed to resume driver: %p\n", __func__,
+			pr_err("%s: Failed to resume driver: %p\n", __func__,
 				policy);
 		} else if (has_target()) {
 			down_write(&policy->rwsem);
@@ -1783,7 +1699,7 @@ void cpufreq_resume(void)
 			up_write(&policy->rwsem);
 
 			if (ret)
-				pr_debug("%s: Failed to start governor for policy: %p\n",
+				pr_err("%s: Failed to start governor for policy: %p\n",
 				       __func__, policy);
 		}
 	}
@@ -1943,16 +1859,9 @@ EXPORT_SYMBOL(cpufreq_unregister_notifier);
 unsigned int cpufreq_driver_fast_switch(struct cpufreq_policy *policy,
 					unsigned int target_freq)
 {
-	int ret;
 	target_freq = clamp_val(target_freq, policy->min, policy->max);
 
-        ret = cpufreq_driver->fast_switch(policy, target_freq);
-	if (ret) {
-		cpufreq_times_record_transition(policy, ret);
-		cpufreq_stats_record_transition(policy, ret);
-	}
-
-	return ret;
+	return cpufreq_driver->fast_switch(policy, target_freq);
 }
 EXPORT_SYMBOL_GPL(cpufreq_driver_fast_switch);
 
@@ -1976,7 +1885,7 @@ static int __target_intermediate(struct cpufreq_policy *policy,
 	cpufreq_freq_transition_end(policy, freqs, ret);
 
 	if (ret)
-		pr_debug("%s: Failed to change to intermediate frequency: %d\n",
+		pr_err("%s: Failed to change to intermediate frequency: %d\n",
 		       __func__, ret);
 
 	return ret;
@@ -2016,7 +1925,7 @@ static int __target_index(struct cpufreq_policy *policy, int index)
 
 	retval = cpufreq_driver->target_index(policy, index);
 	if (retval)
-		pr_debug("%s: Failed to change cpu frequency: %d\n", __func__,
+		pr_err("%s: Failed to change cpu frequency: %d\n", __func__,
 		       retval);
 
 	if (notify) {
@@ -2054,6 +1963,15 @@ int __cpufreq_driver_target(struct cpufreq_policy *policy,
 
 	pr_debug("target for CPU %u: %u kHz, relation %u, requested %u kHz\n",
 		 policy->cpu, target_freq, relation, old_target_freq);
+
+	/*
+	 * This might look like a redundant call as we are checking it again
+	 * after finding index. But it is left intentionally for cases where
+	 * exactly same freq is called again and so we can save on few function
+	 * calls.
+	 */
+	if (target_freq == policy->cur)
+		return 0;
 
 	/* Save last value to restore later on errors */
 	policy->restore_freq = policy->cur;
@@ -2289,12 +2207,7 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
 
 	pr_debug("setting new policy for CPU %u: %u - %u kHz\n",
 		 new_policy->cpu, new_policy->min, new_policy->max);
-#ifdef OPLUS_FEATURE_HEALTHINFO
-//Jiheng.Xie@TECH.BSP.Performance,2019-07-29,add for cpufreq limit info
-#ifdef CONFIG_OPPO_HEALTHINFO
-	policy->org_max = new_policy->max;
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
+
 	memcpy(&new_policy->cpuinfo, &policy->cpuinfo, sizeof(policy->cpuinfo));
 
 	/*
@@ -2302,7 +2215,7 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
 	* because new_policy is a copy of policy with one field updated.
 	*/
 	if (new_policy->min > new_policy->max)
-		new_policy->min = new_policy->max;
+		return -EINVAL;
 
 	/* verify the cpu speed can be set within this limit */
 	ret = cpufreq_driver->verify(new_policy);
@@ -2312,10 +2225,6 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
 	/* adjust if necessary - all reasons */
 	blocking_notifier_call_chain(&cpufreq_policy_notifier_list,
 			CPUFREQ_ADJUST, new_policy);
-
-	/* adjust if necessary - hardware incompatibility */
-	blocking_notifier_call_chain(&cpufreq_policy_notifier_list,
-			CPUFREQ_INCOMPATIBLE, new_policy);
 
 	/*
 	 * verify the cpu speed can be set within this limit, which might be
@@ -2331,17 +2240,6 @@ static int cpufreq_set_policy(struct cpufreq_policy *policy,
 
 	policy->min = new_policy->min;
 	policy->max = new_policy->max;
-
-#ifdef OPLUS_FEATURE_HEALTHINFO
-//Jiheng.Xie@TECH.BSP.Performance,2019-07-29,add for cpufreq limit info
-#ifdef CONFIG_OPPO_HEALTHINFO
-	strncpy(policy->change_comm, current->comm, TASK_COMM_LEN);
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
-
-	arch_set_max_freq_scale(policy->cpus, policy->max);
-
-	trace_cpu_frequency_limits(policy->max, policy->min, policy->cpu);
 
 	policy->cached_target_freq = UINT_MAX;
 
@@ -2457,7 +2355,7 @@ static int cpufreq_boost_set_sw(int state)
 		ret = cpufreq_frequency_table_cpuinfo(policy,
 						      policy->freq_table);
 		if (ret) {
-			pr_debug("%s: Policy frequency update failed\n",
+			pr_err("%s: Policy frequency update failed\n",
 			       __func__);
 			break;
 		}
@@ -2489,7 +2387,7 @@ int cpufreq_boost_trigger_state(int state)
 		cpufreq_driver->boost_enabled = !state;
 		write_unlock_irqrestore(&cpufreq_driver_lock, flags);
 
-		pr_debug("%s: Cannot %s BOOST\n",
+		pr_err("%s: Cannot %s BOOST\n",
 		       __func__, state ? "enable" : "disable");
 	}
 
@@ -2507,7 +2405,7 @@ static int create_boost_sysfs_file(void)
 
 	ret = sysfs_create_file(cpufreq_global_kobject, &boost.attr);
 	if (ret)
-		pr_debug("%s: cannot register global BOOST sysfs file\n",
+		pr_err("%s: cannot register global BOOST sysfs file\n",
 		       __func__);
 
 	return ret;
@@ -2539,23 +2437,6 @@ int cpufreq_boost_enabled(void)
 	return cpufreq_driver->boost_enabled;
 }
 EXPORT_SYMBOL_GPL(cpufreq_boost_enabled);
-
-/*********************************************************************
- *               FREQUENCY INVARIANT ACCOUNTING SUPPORT              *
- *********************************************************************/
-
-__weak void arch_set_freq_scale(struct cpumask *cpus,
-				unsigned long cur_freq,
-				unsigned long max_freq)
-{
-}
-EXPORT_SYMBOL_GPL(arch_set_freq_scale);
-
-__weak void arch_set_max_freq_scale(struct cpumask *cpus,
-				    unsigned long policy_max_freq)
-{
-}
-EXPORT_SYMBOL_GPL(arch_set_max_freq_scale);
 
 /*********************************************************************
  *               REGISTER / UNREGISTER CPUFREQ DRIVER                *

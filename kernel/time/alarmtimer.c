@@ -34,10 +34,6 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/alarmtimer.h>
-#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-//Nanwei.Deng@BSP.Power.Basic, 2020/07/27, add for wakelock profiler
-#include "../../drivers/soc/oplus/owakelock/oplus_wakelock_profiler_qcom.h"
-#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
 
 /**
  * struct alarm_base - Alarm timer bases
@@ -69,19 +65,6 @@ static struct rtc_timer		rtctimer;
 static struct rtc_device	*rtcdev;
 static DEFINE_SPINLOCK(rtcdev_lock);
 
-static void alarmtimer_triggered_func(void *p)
-{
-	struct rtc_device *rtc = rtcdev;
-
-	if (!(rtc->irq_data & RTC_AF))
-		return;
-	__pm_wakeup_event(ws, 2 * MSEC_PER_SEC);
-}
-
-static struct rtc_task alarmtimer_rtc_task = {
-	.func = alarmtimer_triggered_func
-};
-
 /**
  * alarmtimer_get_rtcdev - Return selected rtcdevice
  *
@@ -92,7 +75,7 @@ static struct rtc_task alarmtimer_rtc_task = {
 struct rtc_device *alarmtimer_get_rtcdev(void)
 {
 	unsigned long flags;
-	struct rtc_device *ret = NULL;
+	struct rtc_device *ret;
 
 	spin_lock_irqsave(&rtcdev_lock, flags);
 	ret = rtcdev;
@@ -115,8 +98,10 @@ static int alarmtimer_rtc_add_device(struct device *dev,
 
 	if (!rtc->ops->set_alarm)
 		return -1;
+	if (!device_may_wakeup(rtc->dev.parent))
+		return -1;
 
-	__ws = wakeup_source_register(dev, "alarmtimer");
+	__ws = wakeup_source_register("alarmtimer");
 
 	spin_lock_irqsave(&rtcdev_lock, flags);
 	if (!rtcdev) {
@@ -125,31 +110,18 @@ static int alarmtimer_rtc_add_device(struct device *dev,
 			goto unlock;
 		}
 
-		ret = rtc_irq_register(rtc, &alarmtimer_rtc_task);
-		if (ret)
-			goto unlock;
-
 		rtcdev = rtc;
 		/* hold a reference so it doesn't go away */
 		get_device(dev);
 		ws = __ws;
 		__ws = NULL;
 	}
-
 unlock:
 	spin_unlock_irqrestore(&rtcdev_lock, flags);
 
 	wakeup_source_unregister(__ws);
-	return ret;
-}
 
-static void alarmtimer_rtc_remove_device(struct device *dev,
-				struct class_interface *class_intf)
-{
-	if (rtcdev && dev == &rtcdev->dev) {
-		rtc_irq_unregister(rtcdev, &alarmtimer_rtc_task);
-		rtcdev = NULL;
-	}
+	return ret;
 }
 
 static inline void alarmtimer_rtc_timer_init(void)
@@ -159,7 +131,6 @@ static inline void alarmtimer_rtc_timer_init(void)
 
 static struct class_interface alarmtimer_rtc_interface = {
 	.add_dev = &alarmtimer_rtc_add_device,
-	.remove_dev = &alarmtimer_rtc_remove_device,
 };
 
 static int alarmtimer_rtc_interface_setup(void)
@@ -242,10 +213,7 @@ static enum hrtimer_restart alarmtimer_fired(struct hrtimer *timer)
 
 	if (alarm->function)
 		restart = alarm->function(alarm, base->gettime());
-#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-	//Nanwei.Deng@BSP.Power.Basic 2018/04/28 add for count alarm times
-	alarmtimer_wakeup_count(alarm);
-#endif /*VENDOR_EDIT*/
+
 	spin_lock_irqsave(&base->lock, flags);
 	if (restart != ALARMTIMER_NORESTART) {
 		hrtimer_set_expires(&alarm->timer, alarm->node.expires);
@@ -291,10 +259,6 @@ static int alarmtimer_suspend(struct device *dev)
 	type = freezer_alarmtype;
 	freezer_delta = 0;
 	spin_unlock_irqrestore(&freezer_delta_lock, flags);
-    #ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-	//Nanwei.Deng@Kernel.Driver, 2018/11/19, add for analysis power coumption. count alarm times
-	alarmtimer_suspend_flag_set();
-	#endif /*VENDOR_EDIT*/
 
 	rtc = alarmtimer_get_rtcdev();
 	/* If we have no rtcdev, just return */
@@ -323,12 +287,7 @@ static int alarmtimer_suspend(struct device *dev)
 		return 0;
 
 	if (ktime_to_ns(min) < 2 * NSEC_PER_SEC) {
-		__pm_wakeup_event(ws, ktime_to_ms(min) + 10);
-        #ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-		//Nanwei.Deng@BSP.Power.Basic 2018/11/19, add for analysis power coumption. count alarm times
-		alarmtimer_suspend_flag_clear();
-		alarmtimer_busy_flag_set();
-		#endif /* VENDOR_EDIT */
+		__pm_wakeup_event(ws, 2 * MSEC_PER_SEC);
 		return -EBUSY;
 	}
 
@@ -343,17 +302,13 @@ static int alarmtimer_suspend(struct device *dev)
 	/* Set alarm, if in the past reject suspend briefly to handle */
 	ret = rtc_timer_start(rtc, &rtctimer, now, 0);
 	if (ret < 0)
-		__pm_wakeup_event(ws, MSEC_PER_SEC / 2);
+		__pm_wakeup_event(ws, MSEC_PER_SEC);
 	return ret;
 }
 
 static int alarmtimer_resume(struct device *dev)
 {
 	struct rtc_device *rtc;
-    #ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-	//Nanwei.Deng@Kernel.Driver, 2018/11/19, add for analysis power coumption. count alarm times
-	alarmtimer_suspend_flag_clear();
-	#endif /*VENDOR_EDIT*/
 
 	rtc = alarmtimer_get_rtcdev();
 	if (rtc)

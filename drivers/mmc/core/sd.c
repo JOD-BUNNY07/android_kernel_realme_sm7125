@@ -20,11 +20,6 @@
 #include <linux/mmc/card.h>
 #include <linux/mmc/mmc.h>
 #include <linux/mmc/sd.h>
-#ifdef VENDOR_EDIT
-//Chunyi.Mei@PSW.BSP.Storage.Sdcard, 2018-12-10, Add for SD Card device information
-#include <linux/string_helpers.h>
-#include <soc/oppo/oppo_project.h>
-#endif /* VENDOR_EDIT */
 
 #include "core.h"
 #include "card.h"
@@ -33,51 +28,6 @@
 #include "mmc_ops.h"
 #include "sd.h"
 #include "sd_ops.h"
-
-#define UHS_SDR104_MIN_DTR	(100 * 1000 * 1000)
-#define UHS_DDR50_MIN_DTR	(50 * 1000 * 1000)
-#define UHS_SDR50_MIN_DTR	(50 * 1000 * 1000)
-#define UHS_SDR25_MIN_DTR	(25 * 1000 * 1000)
-#define UHS_SDR12_MIN_DTR	(12.5 * 1000 * 1000)
-#ifdef VENDOR_EDIT
-//Chunyi.Mei@PSW.BSP.Storage.Sdcard, 2018-12-10, Add for SD Card device information
-struct menfinfo {
-	unsigned int manfid;
-	char *manfstring;
-};
-
-struct menfinfo manufacturers[] = {
-	{0x41, "KINGSTONE"},
-	{0x1b, "SAMSUNG"},
-	{0x03, "SANDISK"},
-	{0x02, "TOSHIBA"}
-};
-#define MANFINFS_SIZE (sizeof(manufacturers)/sizeof(struct menfinfo))
-
-const char *string_class[] = {
-	"Class 0",
-	"Class 2",
-	"Class 4",
-	"Class 6",
-	"Class 10"
-};
-#define CLASS_TYPE_SIZE (sizeof(string_class)/sizeof(const char*))
-
-struct card_blk_data {
-	spinlock_t	lock;
-	struct gendisk	*disk;
-};
-
-#define STR_OTHER	"other"
-#define STR_UNKNOW	"unknown"
-#define STR_TYPE_SDXC	"SDXC"
-#define STR_TYPE_SDHC	"SDHC"
-#define STR_TYPE_SD	"SD"
-
-#define STR_SPEED_UHS	"ultra high speed "
-#define STR_SPEED_HS	"high speed "
-
-#endif /* VENDOR_EDIT */
 
 static const unsigned int tran_exp[] = {
 	10000,		100000,		1000000,	10000000,
@@ -144,11 +94,6 @@ void mmc_decode_cid(struct mmc_card *card)
 	card->cid.month			= UNSTUFF_BITS(resp, 8, 4);
 
 	card->cid.year += 2000; /* SD cards year offset */
-#ifdef OPLUS_FEATURE_EMMC_SDCARD_OPTIMIZE
-//yh@PhoneSW.BSP, 2016-09-18, add print cid info for possible quick use
-	pr_info("name:%s,manfid:%x,oemid:%x\n", card->cid.prod_name, card->cid.manfid, card->cid.oemid);
-#endif
-
 }
 
 /*
@@ -329,10 +274,6 @@ static int mmc_read_ssr(struct mmc_card *card)
 			card->ssr.au = sd_au_size[au];
 			es = UNSTUFF_BITS(card->raw_ssr, 408 - 384, 16);
 			et = UNSTUFF_BITS(card->raw_ssr, 402 - 384, 6);
-#ifdef VENDOR_EDIT
-//Chunyi.Mei@PSW.BSP.Storage.Sdcard, 2018-12-10, Add for SD Card device information
-			card->ssr.speed_class = UNSTUFF_BITS(card->raw_ssr, 440 - 384, 8);
-#endif /* VENDOR_EDIT */
 			if (es && et) {
 				eo = UNSTUFF_BITS(card->raw_ssr, 400 - 384, 2);
 				card->ssr.erase_timeout = (et * 1000) / es;
@@ -436,9 +377,9 @@ int mmc_sd_switch_hs(struct mmc_card *card)
 		goto out;
 
 	if ((status[16] & 0xF) != 1) {
-		pr_warn("%s: Problem switching card into high-speed mode!, status:%x\n",
-			mmc_hostname(card->host), (status[16] & 0xF));
-		err = -EBUSY;
+		pr_warn("%s: Problem switching card into high-speed mode!\n",
+			mmc_hostname(card->host));
+		err = 0;
 	} else {
 		err = 1;
 	}
@@ -492,28 +433,24 @@ static void sd_update_bus_speed_mode(struct mmc_card *card)
 	}
 
 	if ((card->host->caps & MMC_CAP_UHS_SDR104) &&
-	    (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_SDR104) &&
-	    (card->host->f_max > UHS_SDR104_MIN_DTR)) {
-		card->sd_bus_speed = UHS_SDR104_BUS_SPEED;
+	    (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_SDR104)) {
+			card->sd_bus_speed = UHS_SDR104_BUS_SPEED;
+	} else if ((card->host->caps & MMC_CAP_UHS_DDR50) &&
+		   (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_DDR50)) {
+			card->sd_bus_speed = UHS_DDR50_BUS_SPEED;
 	} else if ((card->host->caps & (MMC_CAP_UHS_SDR104 |
 		    MMC_CAP_UHS_SDR50)) && (card->sw_caps.sd3_bus_mode &
-		    SD_MODE_UHS_SDR50) &&
-		    (card->host->f_max > UHS_SDR50_MIN_DTR)) {
-		card->sd_bus_speed = UHS_SDR50_BUS_SPEED;
-	} else if ((card->host->caps & MMC_CAP_UHS_DDR50) &&
-		   (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_DDR50) &&
-		    (card->host->f_max > UHS_DDR50_MIN_DTR)) {
-		card->sd_bus_speed = UHS_DDR50_BUS_SPEED;
+		    SD_MODE_UHS_SDR50)) {
+			card->sd_bus_speed = UHS_SDR50_BUS_SPEED;
 	} else if ((card->host->caps & (MMC_CAP_UHS_SDR104 |
 		    MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_SDR25)) &&
-		   (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_SDR25) &&
-		 (card->host->f_max > UHS_SDR25_MIN_DTR)) {
-		card->sd_bus_speed = UHS_SDR25_BUS_SPEED;
+		   (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_SDR25)) {
+			card->sd_bus_speed = UHS_SDR25_BUS_SPEED;
 	} else if ((card->host->caps & (MMC_CAP_UHS_SDR104 |
 		    MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_SDR25 |
 		    MMC_CAP_UHS_SDR12)) && (card->sw_caps.sd3_bus_mode &
 		    SD_MODE_UHS_SDR12)) {
-		card->sd_bus_speed = UHS_SDR12_BUS_SPEED;
+			card->sd_bus_speed = UHS_SDR12_BUS_SPEED;
 	}
 }
 
@@ -551,17 +488,15 @@ static int sd_set_bus_speed_mode(struct mmc_card *card, u8 *status)
 	if (err)
 		return err;
 
-	if ((status[16] & 0xF) != card->sd_bus_speed) {
-		pr_warn("%s: Problem setting bus speed mode(%u)! max_dtr:%u, timing:%u, status:%x\n",
-			mmc_hostname(card->host), card->sd_bus_speed,
-			card->sw_caps.uhs_max_dtr, timing, (status[16] & 0xF));
-		err = -EBUSY;
-	} else {
+	if ((status[16] & 0xF) != card->sd_bus_speed)
+		pr_warn("%s: Problem setting bus speed mode!\n",
+			mmc_hostname(card->host));
+	else {
 		mmc_set_timing(card->host, timing);
 		mmc_set_clock(card->host, card->sw_caps.uhs_max_dtr);
 	}
 
-	return err;
+	return 0;
 }
 
 /* Get host's max current setting at its current voltage */
@@ -653,64 +588,6 @@ static int sd_set_current_limit(struct mmc_card *card, u8 *status)
 	return 0;
 }
 
-/**
- * mmc_sd_change_bus_speed() - Change SD card bus frequency at runtime
- * @host: pointer to mmc host structure
- * @freq: pointer to desired frequency to be set
- *
- * Change the SD card bus frequency at runtime after the card is
- * initialized. Callers are expected to make sure of the card's
- * state (DATA/RCV/TRANSFER) beforing changing the frequency at runtime.
- *
- * If the frequency to change is greater than max. supported by card,
- * *freq is changed to max. supported by card and if it is less than min.
- * supported by host, *freq is changed to min. supported by host.
- */
-static int mmc_sd_change_bus_speed(struct mmc_host *host, unsigned long *freq)
-{
-	int err = 0;
-	struct mmc_card *card;
-
-	mmc_claim_host(host);
-	/*
-	 * Assign card pointer after claiming host to avoid race
-	 * conditions that may arise during removal of the card.
-	 */
-	card = host->card;
-
-	/* sanity checks */
-	if (!card || !freq) {
-		err = -EINVAL;
-		goto out;
-	}
-
-	mmc_set_clock(host, (unsigned int) (*freq));
-
-	if (!mmc_host_is_spi(card->host) && mmc_card_uhs(card)
-			&& card->host->ops->execute_tuning) {
-		/*
-		 * We try to probe host driver for tuning for any
-		 * frequency, it is host driver responsibility to
-		 * perform actual tuning only when required.
-		 */
-		mmc_host_clk_hold(card->host);
-		err = card->host->ops->execute_tuning(card->host,
-				MMC_SEND_TUNING_BLOCK);
-		mmc_host_clk_release(card->host);
-
-		if (err) {
-			pr_warn("%s: %s: tuning execution failed %d. Restoring to previous clock %lu\n",
-				   mmc_hostname(card->host), __func__, err,
-				   host->clk_scaling.curr_freq);
-			mmc_set_clock(host, host->clk_scaling.curr_freq);
-		}
-	}
-
-out:
-	mmc_release_host(host);
-	return err;
-}
-
 /*
  * UHS-I specific initialization procedure
  */
@@ -790,46 +667,6 @@ out:
 	return err;
 }
 
-#ifdef VENDOR_EDIT
-//Chunyi.Mei@PSW.BSP.Storage.Sdcard, 2018-12-10, Add for SD Card device information
-const char *manfinfo_string(struct mmc_card *card) {
-	int i = 0;
-	for (i = 0; i < MANFINFS_SIZE ; i++) {
-		if(card->cid.manfid == manufacturers[i].manfid) {
-			return manufacturers[i].manfstring;
-		}
-	}
-	return STR_OTHER;
-}
-
-extern char *capacity_string(struct mmc_card *card);
-
-const char *type_string(struct mmc_card *card){
-	if(card==NULL || card->type!=MMC_TYPE_SD)
-		return STR_UNKNOW;
-	if (mmc_card_blockaddr(card)) {
-		if (mmc_card_ext_capacity(card))
-			return STR_TYPE_SDXC;
-		else
-			return STR_TYPE_SDHC;
-	}
-	return STR_TYPE_SD;
-}
-
-const char *uhs_string(struct mmc_card *card){
-	return mmc_card_uhs(card) ? STR_SPEED_UHS: (mmc_card_hs(card) ? STR_SPEED_HS : "");
-}
-
-const char *speed_class_string(struct mmc_card *card){
-	if(card->ssr.speed_class > (CLASS_TYPE_SIZE-1)){
-		return STR_UNKNOW;
-	}
-	return string_class[card->ssr.speed_class];
-}
-
-MMC_DEV_ATTR(devinfo, " manufacturer: %s\n size: %s\n type: %s\n speed: %s\n class: %s\n",
-	manfinfo_string(card), capacity_string(card), type_string(card), uhs_string(card), speed_class_string(card));
-#endif /* VENDOR_EDIT */
 MMC_DEV_ATTR(cid, "%08x%08x%08x%08x\n", card->raw_cid[0], card->raw_cid[1],
 	card->raw_cid[2], card->raw_cid[3]);
 MMC_DEV_ATTR(csd, "%08x%08x%08x%08x\n", card->raw_csd[0], card->raw_csd[1],
@@ -872,10 +709,6 @@ static ssize_t mmc_dsr_show(struct device *dev,
 static DEVICE_ATTR(dsr, S_IRUGO, mmc_dsr_show, NULL);
 
 static struct attribute *sd_std_attrs[] = {
-#ifdef VENDOR_EDIT
-//Chunyi.Mei@PSW.BSP.Storage.Sdcard, 2018-12-10, Add for SD Card device information
-	&dev_attr_devinfo.attr,
-#endif /* VENDOR_EDIT */
 	&dev_attr_cid.attr,
 	&dev_attr_csd.attr,
 	&dev_attr_scr.attr,
@@ -1009,9 +842,7 @@ static int mmc_sd_get_ro(struct mmc_host *host)
 	if (!host->ops->get_ro)
 		return -1;
 
-	mmc_host_clk_hold(host);
 	ro = host->ops->get_ro(host);
-	mmc_host_clk_release(host);
 
 	return ro;
 }
@@ -1020,9 +851,6 @@ int mmc_sd_setup_card(struct mmc_host *host, struct mmc_card *card,
 	bool reinit)
 {
 	int err;
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-	int retries;
-#endif
 
 	if (!reinit) {
 		/*
@@ -1049,26 +877,7 @@ int mmc_sd_setup_card(struct mmc_host *host, struct mmc_card *card,
 		/*
 		 * Fetch switch information from card.
 		 */
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-		for (retries = 1; retries <= 3; retries++) {
-			err = mmc_read_switch(card);
-			if (!err) {
-				if (retries > 1) {
-					printk(KERN_WARNING
-					       "%s: recovered\n",
-					       mmc_hostname(host));
-				}
-				break;
-			} else {
-				printk(KERN_WARNING
-				       "%s: read switch failed (attempt %d)\n",
-				       mmc_hostname(host), retries);
-			}
-		}
-#else
 		err = mmc_read_switch(card);
-#endif
-
 		if (err)
 			return err;
 	}
@@ -1106,10 +915,7 @@ unsigned mmc_sd_get_max_clock(struct mmc_card *card)
 {
 	unsigned max_dtr = (unsigned int)-1;
 
-	if (mmc_card_uhs(card)) {
-		if (max_dtr > card->sw_caps.uhs_max_dtr)
-			max_dtr = card->sw_caps.uhs_max_dtr;
-	} else if (mmc_card_hs(card)) {
+	if (mmc_card_hs(card)) {
 		if (max_dtr > card->sw_caps.hs_max_dtr)
 			max_dtr = card->sw_caps.hs_max_dtr;
 	} else if (max_dtr > card->csd.max_dtr) {
@@ -1170,7 +976,6 @@ static int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
 		err = mmc_send_relative_addr(host, &card->rca);
 		if (err)
 			goto free_card;
-		host->card = card;
 	}
 
 	if (!oldcard) {
@@ -1234,16 +1039,12 @@ static int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
 		}
 	}
 
-	card->clk_scaling_highest = mmc_sd_get_max_clock(card);
-	card->clk_scaling_lowest = host->f_min;
-
+	host->card = card;
 	return 0;
 
 free_card:
-	if (!oldcard) {
-		host->card = NULL;
+	if (!oldcard)
 		mmc_remove_card(card);
-	}
 
 	return err;
 }
@@ -1253,12 +1054,8 @@ free_card:
  */
 static void mmc_sd_remove(struct mmc_host *host)
 {
-	mmc_exit_clk_scaling(host);
 	mmc_remove_card(host->card);
-
-	mmc_claim_host(host);
 	host->card = NULL;
-	mmc_release_host(host);
 }
 
 /*
@@ -1266,9 +1063,6 @@ static void mmc_sd_remove(struct mmc_host *host)
  */
 static int mmc_sd_alive(struct mmc_host *host)
 {
-	if (host->ops->get_cd && !host->ops->get_cd(host))
-		return -ENOMEDIUM;
-
 	return mmc_send_status(host->card, NULL);
 }
 
@@ -1277,56 +1071,15 @@ static int mmc_sd_alive(struct mmc_host *host)
  */
 static void mmc_sd_detect(struct mmc_host *host)
 {
-	int err = 0;
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-	int retries = 5;
-#endif
+	int err;
 
-	/*
-	 * Try to acquire claim host. If failed to get the lock in 2 sec,
-	 * just return; This is to ensure that when this call is invoked
-	 * due to pm_suspend, not to block suspend for longer duration.
-	 */
-	pm_runtime_get_sync(&host->card->dev);
-	if (!mmc_try_claim_host(host, 2000)) {
-		pm_runtime_mark_last_busy(&host->card->dev);
-		pm_runtime_put_autosuspend(&host->card->dev);
-		return;
-	}
-
-	if (mmc_bus_needs_resume(host))
-		mmc_resume_bus(host);
-
-	if (host->ops->get_cd && !host->ops->get_cd(host)) {
-		err = -ENOMEDIUM;
-		mmc_card_set_removed(host->card);
-		mmc_card_clr_suspended(host->card);
-		goto out;
-	}
+	mmc_get_card(host->card);
 
 	/*
 	 * Just check if our card has been removed.
 	 */
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-	while(retries) {
-		err = mmc_send_status(host->card, NULL);
-		if (err) {
-			retries--;
-			udelay(5);
-			continue;
-		}
-		break;
-	}
-	if (!retries) {
-		printk(KERN_ERR "%s(%s): Unable to re-detect card (%d)\n",
-		       __func__, mmc_hostname(host), err);
-		err = _mmc_detect_card_removed(host);
-	}
-#else
 	err = _mmc_detect_card_removed(host);
-#endif
 
-out:
 	mmc_put_card(host->card);
 
 	if (err) {
@@ -1342,13 +1095,6 @@ out:
 static int _mmc_sd_suspend(struct mmc_host *host)
 {
 	int err = 0;
-
-	err = mmc_suspend_clk_scaling(host);
-	if (err) {
-		pr_err("%s: %s: fail to suspend clock scaling (%d)\n",
-			mmc_hostname(host), __func__,  err);
-		return err;
-	}
 
 	mmc_claim_host(host);
 
@@ -1375,16 +1121,11 @@ static int mmc_sd_suspend(struct mmc_host *host)
 {
 	int err;
 
-	MMC_TRACE(host, "%s: Enter\n", __func__);
 	err = _mmc_sd_suspend(host);
 	if (!err) {
 		pm_runtime_disable(&host->card->dev);
 		pm_runtime_set_suspended(&host->card->dev);
-	/* if suspend fails, force mmc_detect_change during resume */
-	} else if (mmc_bus_manual_resume(host))
-		host->ignore_bus_resume_flags = true;
-
-	MMC_TRACE(host, "%s: Exit err: %d\n", __func__, err);
+	}
 
 	return err;
 }
@@ -1396,55 +1137,15 @@ static int mmc_sd_suspend(struct mmc_host *host)
 static int _mmc_sd_resume(struct mmc_host *host)
 {
 	int err = 0;
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-	int retries;
-#endif
 
 	mmc_claim_host(host);
 
 	if (!mmc_card_suspended(host->card))
 		goto out;
 
-	if (host->ops->get_cd && !host->ops->get_cd(host)) {
-		mmc_card_clr_suspended(host->card);
-		goto out;
-	}
-
 	mmc_power_up(host, host->card->ocr);
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-	retries = 5;
-	while (retries) {
-		err = mmc_sd_init_card(host, host->card->ocr, host->card);
-
-		if (err && err != -ENOENT) {
-			printk(KERN_ERR "%s: Re-init card rc = %d (retries = %d)\n",
-				mmc_hostname(host), err, retries);
-			retries--;
-			mmc_power_off(host);
-			usleep_range(5000, 5500);
-			mmc_power_up(host, host->card->ocr);
-			mmc_select_voltage(host, host->card->ocr);
-			continue;
-		}
-		break;
-	}
-#else
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
-#endif
-	if (err == -ENOENT) {
-		pr_debug("%s: %s: found a different card(%d), do detect change\n",
-			mmc_hostname(host), __func__, err);
-		mmc_card_set_removed(host->card);
-		mmc_detect_change(host, msecs_to_jiffies(200));
-	}
 	mmc_card_clr_suspended(host->card);
-
-	err = mmc_resume_clk_scaling(host);
-	if (err) {
-		pr_err("%s: %s: fail to resume clock scaling (%d)\n",
-			mmc_hostname(host), __func__, err);
-		goto out;
-	}
 
 out:
 	mmc_release_host(host);
@@ -1456,26 +1157,8 @@ out:
  */
 static int mmc_sd_resume(struct mmc_host *host)
 {
-	int err = 0;
-
-	MMC_TRACE(host, "%s: Enter\n", __func__);
-	err = _mmc_sd_resume(host);
-	if (err) {
-		pr_err("%s: sd resume err: %d\n", mmc_hostname(host), err);
-		if (host->ops->get_cd && !host->ops->get_cd(host)) {
-			err = -ENOMEDIUM;
-			mmc_card_set_removed(host->card);
-		}
-	}
-
-	if (err != -ENOMEDIUM) {
-		pm_runtime_set_active(&host->card->dev);
-		pm_runtime_mark_last_busy(&host->card->dev);
-		pm_runtime_enable(&host->card->dev);
-	}
-
-	MMC_TRACE(host, "%s: Exit err: %d\n", __func__, err);
-	return err;
+	pm_runtime_enable(&host->card->dev);
+	return 0;
 }
 
 /*
@@ -1513,9 +1196,6 @@ static int mmc_sd_runtime_resume(struct mmc_host *host)
 
 static int mmc_sd_reset(struct mmc_host *host)
 {
-	if (host->ops->get_cd && !host->ops->get_cd(host))
-		return -ENOMEDIUM;
-
 	mmc_power_cycle(host, host->card->ocr);
 	return mmc_sd_init_card(host, host->card->ocr, host->card);
 }
@@ -1529,7 +1209,6 @@ static const struct mmc_bus_ops mmc_sd_ops = {
 	.resume = mmc_sd_resume,
 	.alive = mmc_sd_alive,
 	.shutdown = mmc_sd_suspend,
-	.change_bus_speed = mmc_sd_change_bus_speed,
 	.reset = mmc_sd_reset,
 };
 
@@ -1540,19 +1219,9 @@ int mmc_attach_sd(struct mmc_host *host)
 {
 	int err;
 	u32 ocr, rocr;
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-	int retries;
-#endif
 
 	WARN_ON(!host->claimed);
 
-#ifdef VENDOR_EDIT
-    //Lycan.Wang@Prd.BasicDrv, 2014-07-10 Add for retry 5 times when new sdcard init error
-	if (!host->detect_change_retry) {
-        pr_err("%s have init error 5 times\n", __func__);
-        return -ETIMEDOUT;
-    }
-#endif /* VENDOR_EDIT */
 	err = mmc_send_app_op_cond(host, 0, &ocr);
 	if (err)
 		return err;
@@ -1591,40 +1260,9 @@ int mmc_attach_sd(struct mmc_host *host)
 	/*
 	 * Detect and init the card.
 	 */
-#ifdef CONFIG_MMC_PARANOID_SD_INIT
-#ifndef VENDOR_EDIT
-    //Lycan.Wang@Prd.BasicDrv, 2014-07-10 Modify for init retry only once when have init error before
-    retries = 5;
-#else /* VENDOR_EDIT */
-    if (host->detect_change_retry < 5) 
-        retries = 1;
-    else
-        retries = 5;
-#endif /* VENDOR_EDIT */
-
-	while (retries) {
-		err = mmc_sd_init_card(host, rocr, NULL);
-		if (err) {
-			retries--;
-			mmc_power_off(host);
-			usleep_range(5000, 5500);
-			mmc_power_up(host, rocr);
-			mmc_select_voltage(host, rocr);
-			continue;
-		}
-		break;
-	}
-
-	if (!retries) {
-		printk(KERN_ERR "%s: mmc_sd_init_card() failure (err = %d)\n",
-		       mmc_hostname(host), err);
-		goto err;
-	}
-#else
 	err = mmc_sd_init_card(host, rocr, NULL);
 	if (err)
 		goto err;
-#endif
 
 	mmc_release_host(host);
 	err = mmc_add_card(host->card);
@@ -1632,17 +1270,6 @@ int mmc_attach_sd(struct mmc_host *host)
 		goto remove_card;
 
 	mmc_claim_host(host);
-
-	err = mmc_init_clk_scaling(host);
-	if (err) {
-		mmc_release_host(host);
-		goto remove_card;
-	}
-
-#ifdef VENDOR_EDIT
-    //Tong.han@Bsp.group.Tp, 2015-02-03 Add for retry 5 times when new sdcard init error
-    host->detect_change_retry = 5;
-#endif /* VENDOR_EDIT */
 	return 0;
 
 remove_card:
@@ -1651,13 +1278,6 @@ remove_card:
 	mmc_claim_host(host);
 err:
 	mmc_detach_bus(host);
-
-#ifdef VENDOR_EDIT
-    //Lycan.Wang@Prd.BasicDrv, 2014-07-10 Add for retry 5 times when new sdcard init error
-        if (err)//yh@bsp, 2016-03-17, this err could be caused by rescan disable, here reserve this aborted retry oppotunity.
-    host->detect_change_retry--;
-    pr_err("detect_change_retry = %d !!!,err = %d\n", host->detect_change_retry,err);
-#endif /* VENDOR_EDIT */
 
 	pr_err("%s: error %d whilst initialising SD card\n",
 		mmc_hostname(host), err);

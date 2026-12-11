@@ -273,7 +273,6 @@ struct tcf_chain {
 
 struct tcf_block {
 	struct list_head chain_list;
-	struct Qdisc *q;
 };
 
 static inline void qdisc_cb_private_validate(const struct sk_buff *skb, int sz)
@@ -571,16 +570,6 @@ static inline int qdisc_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 	qdisc_calculate_pkt_len(skb, sch);
 	return sch->enqueue(skb, sch, to_free);
 }
-
-#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-static inline int qdisc_enqueue_root(struct sk_buff *skb, struct Qdisc *sch,
-				      struct sk_buff **to_free)
-{
-    qdisc_skb_cb(skb)->pkt_len = skb->len;
-    return qdisc_enqueue(skb, sch, to_free) & NET_XMIT_MASK;
-}
-#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
 
 static inline bool qdisc_is_percpu_stats(const struct Qdisc *q)
 {

@@ -19,13 +19,7 @@ obj-$(CONFIG_BLK_CGROUP)	+= blk-cgroup.o
 obj-$(CONFIG_BLK_DEV_THROTTLING)	+= blk-throttle.o
 obj-$(CONFIG_IOSCHED_NOOP)	+= noop-iosched.o
 obj-$(CONFIG_IOSCHED_DEADLINE)	+= deadline-iosched.o
-obj-$(CONFIG_IOSCHED_MAPLE)	+= maple-iosched.o
-obj-$(CONFIG_IOSCHED_FIOPS)	+= fiops-iosched.o
-obj-$(CONFIG_IOSCHED_SIO)	+= sio-iosched.o
-obj-$(CONFIG_IOSCHED_ZEN)	+= zen-iosched.o
-obj-$(CONFIG_IOSCHED_ANXIETY)	+= anxiety-iosched.o
 obj-$(CONFIG_IOSCHED_CFQ)	+= cfq-iosched.o
-obj-$(CONFIG_IOSCHED_ZEN)       += zen-iosched.o
 obj-$(CONFIG_MQ_IOSCHED_DEADLINE)	+= mq-deadline.o
 obj-$(CONFIG_MQ_IOSCHED_KYBER)	+= kyber-iosched.o
 bfq-y				:= bfq-iosched.o bfq-wf2q.o bfq-cgroup.o
@@ -41,10 +35,3 @@ obj-$(CONFIG_BLK_DEV_ZONED)	+= blk-zoned.o
 obj-$(CONFIG_BLK_WBT)		+= blk-wbt.o
 obj-$(CONFIG_BLK_DEBUG_FS)	+= blk-mq-debugfs.o
 obj-$(CONFIG_BLK_SED_OPAL)	+= sed-opal.o
-#ifdef OPLUS_FEATURE_FG_IO_OPT
-#/*Huacai.Zhou@Tech.Kernel.MM, 2020-03-23,add foreground io opt*/
-obj-$(CONFIG_OPPO_FG_IO_OPT)	+= oppo_foreground_io_opt/
-#endif /*OPLUS_FEATURE_FG_IO_OPT*/
-obj-$(CONFIG_BLK_INLINE_ENCRYPTION)	+= keyslot-manager.o bio-crypt-ctx.o \
-					   blk-crypto.o
-obj-$(CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK)	+= blk-crypto-fallback.o

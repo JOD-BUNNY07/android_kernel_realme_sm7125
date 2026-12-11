@@ -154,6 +154,9 @@ struct sock *nf_sk_lookup_slow_v4(struct net *net, const struct sk_buff *skb,
 			ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u.udp.port;
 	}
 #endif
+
+	return nf_socket_get_sock_v4(net, data_skb, doff, protocol, saddr,
+				     daddr, sport, dport, indev);
 }
 EXPORT_SYMBOL_GPL(nf_sk_lookup_slow_v4);
 

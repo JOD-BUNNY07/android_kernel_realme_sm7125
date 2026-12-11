@@ -82,88 +82,6 @@ static struct kmem_cache *skbuff_fclone_cache __read_mostly;
 int sysctl_max_skb_frags __read_mostly = MAX_SKB_FRAGS;
 EXPORT_SYMBOL(sysctl_max_skb_frags);
 
-#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-static struct kmem_cache *skbuff_cb_store_cache __read_mostly;
-
-/* Control buffer save/restore for IMQ devices */
-struct skb_cb_table {
-	char			cb[48] __aligned(8);
-	void			*cb_next;
-	atomic_t		refcnt;
-};
-
-static DEFINE_SPINLOCK(skb_cb_store_lock);
-
-int skb_save_cb(struct sk_buff *skb)
-{
-	struct skb_cb_table *next;
-
-	next = kmem_cache_alloc(skbuff_cb_store_cache, GFP_ATOMIC);
-	if (!next)
-		return -ENOMEM;
-
-	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
-
-	memcpy(next->cb, skb->cb, sizeof(skb->cb));
-	next->cb_next = skb->cb_next;
-
-	atomic_set(&next->refcnt, 1);
-
-	skb->cb_next = next;
-	return 0;
-}
-EXPORT_SYMBOL(skb_save_cb);
-
-int skb_restore_cb(struct sk_buff *skb)
-{
-	struct skb_cb_table *next;
-
-	if (!skb->cb_next)
-		return 0;
-
-	next = skb->cb_next;
-
-	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
-
-	memcpy(skb->cb, next->cb, sizeof(skb->cb));
-	skb->cb_next = next->cb_next;
-
-	spin_lock(&skb_cb_store_lock);
-
-	if (atomic_dec_and_test(&next->refcnt))
-		kmem_cache_free(skbuff_cb_store_cache, next);
-
-	spin_unlock(&skb_cb_store_lock);
-
-	return 0;
-}
-EXPORT_SYMBOL(skb_restore_cb);
-
-static void skb_copy_stored_cb(struct sk_buff *   , const struct sk_buff *     ) __attribute__ ((unused));
-static void skb_copy_stored_cb(struct sk_buff *new, const struct sk_buff *__old)
-{
-	struct skb_cb_table *next;
-	struct sk_buff *old;
-
-	if (!__old->cb_next) {
-		new->cb_next = NULL;
-		return;
-	}
-
-	spin_lock(&skb_cb_store_lock);
-
-	old = (struct sk_buff *)__old;
-
-	next = old->cb_next;
-	atomic_inc(&next->refcnt);
-	new->cb_next = next;
-
-	spin_unlock(&skb_cb_store_lock);
-}
-#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
-
 /**
  *	skb_panic - private function for out-of-line support
  *	@skb:	buffer
@@ -264,9 +182,6 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	struct sk_buff *skb;
 	u8 *data;
 	bool pfmemalloc;
-
-	if (IS_ENABLED(CONFIG_FORCE_ALLOC_FROM_DMA_ZONE))
-		gfp_mask |= GFP_DMA;
 
 	cache = (flags & SKB_ALLOC_FCLONE)
 		? skbuff_fclone_cache : skbuff_head_cache;
@@ -421,9 +336,6 @@ static void *__netdev_alloc_frag(unsigned int fragsz, gfp_t gfp_mask)
 	struct page_frag_cache *nc;
 	unsigned long flags;
 	void *data;
-
-	if (IS_ENABLED(CONFIG_FORCE_ALLOC_FROM_DMA_ZONE))
-		gfp_mask |= GFP_DMA;
 
 	local_irq_save(flags);
 	nc = this_cpu_ptr(&netdev_alloc_cache);
@@ -712,30 +624,6 @@ void skb_release_head_state(struct sk_buff *skb)
 		WARN_ON(in_irq());
 		skb->destructor(skb);
 	}
-	#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-	//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-	/*
-	 * This should not happen. When it does, avoid memleak by restoring
-	 * the chain of cb-backups.
-	 */
-	while (skb->cb_next != NULL) {
-		if (net_ratelimit())
-			pr_warn("IMQ: kfree_skb: skb->cb_next: %08x\n",
-				(unsigned int)(uintptr_t)skb->cb_next);
-
-		skb_restore_cb(skb);
-	}
-	/*
-	 * This should not happen either, nf_queue_entry is nullified in
-	 * imq_dev_xmit(). If we have non-NULL nf_queue_entry then we are
-	 * leaking entry pointers, maybe memory. We don't know if this is
-	 * pointer to already freed memory, or should this be freed.
-	 * If this happens we need to add refcounting, etc for nf_queue_entry.
-	 */
-	if (skb->nf_queue_entry && net_ratelimit())
-		pr_warn("%s\n", "IMQ: kfree_skb: skb->nf_queue_entry != NULL");
-	#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 	nf_conntrack_put(skb_nfct(skb));
 #endif
@@ -805,8 +693,7 @@ EXPORT_SYMBOL(kfree_skb_list);
  */
 void skb_tx_error(struct sk_buff *skb)
 {
-	if (skb)
-		skb_zcopy_clear(skb, true);
+	skb_zcopy_clear(skb, true);
 }
 EXPORT_SYMBOL(skb_tx_error);
 
@@ -927,13 +814,6 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 #endif
 	__nf_copy(new, old, false);
 
-	#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-	//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-	new->cb_next = NULL;
-	/*skb_copy_stored_cb(new, old);*/
-	#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
-
 	/* Note : this field could be in headers_start/headers_end section
 	 * It is not yet because we do not want to have a 16 bit hole
 	 */
@@ -1003,10 +883,6 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 
 	atomic_inc(&(skb_shinfo(skb)->dataref));
 	skb->cloned = 1;
-
-#ifdef CONFIG_IPV6_NDISC_NODETYPE
-	C(ndisc_nodetype);
-#endif
 
 	return n;
 #undef C
@@ -3735,8 +3611,9 @@ struct sk_buff *skb_segment(struct sk_buff *head_skb,
 		/* GSO partial only requires that we trim off any excess that
 		 * doesn't fit into an MSS sized block, so take care of that
 		 * now.
+		 * Cap len to not accidentally hit GSO_BY_FRAGS.
 		 */
-		partial_segs = len / mss;
+		partial_segs = min(len, (unsigned int)(GSO_BY_FRAGS - 1)) / mss;
 		if (partial_segs > 1)
 			mss *= partial_segs;
 		else
@@ -4103,14 +3980,6 @@ void __init skb_init(void)
 						0,
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL);
-	#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-	//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-	skbuff_cb_store_cache = kmem_cache_create("skbuff_cb_store_cache",
-						  sizeof(struct skb_cb_table),
-						  0,
-						  SLAB_HWCACHE_ALIGN|SLAB_PANIC,
-						  NULL);
-	#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
 }
 
 static int
@@ -5117,8 +4986,6 @@ unsigned int skb_gso_transport_seglen(const struct sk_buff *skb)
 		thlen = tcp_hdrlen(skb);
 	} else if (unlikely(shinfo->gso_type & SKB_GSO_SCTP)) {
 		thlen = sizeof(struct sctphdr);
-	} else if (shinfo->gso_type & SKB_GSO_UDP_L4) {
-		thlen = sizeof(struct udphdr);
 	}
 	/* UFO sets gso_size to the size of the fragmentation
 	 * payload, i.e. the size of the L4 (UDP) header is already
@@ -5370,32 +5237,40 @@ int skb_vlan_push(struct sk_buff *skb, __be16 vlan_proto, u16 vlan_tci)
 EXPORT_SYMBOL(skb_vlan_push);
 
 /**
- * alloc_skb_frags - allocate page frags for skb
+ * alloc_skb_with_frags - allocate skb with page frags
  *
- * @skb: buffer
+ * @header_len: size of linear part
  * @data_len: needed length in frags
  * @max_page_order: max page order desired.
  * @errcode: pointer to error code if any
  * @gfp_mask: allocation mask
  *
- * This can be used to allocate pages for skb, given a maximal order for frags.
+ * This can be used to allocate a paged skb, given a maximal order for frags.
  */
-struct sk_buff *alloc_skb_frags(struct sk_buff *skb,
-				unsigned long data_len,
-				int max_page_order,
-				int *errcode,
-				gfp_t gfp_mask)
+struct sk_buff *alloc_skb_with_frags(unsigned long header_len,
+				     unsigned long data_len,
+				     int max_page_order,
+				     int *errcode,
+				     gfp_t gfp_mask)
 {
 	int npages = (data_len + (PAGE_SIZE - 1)) >> PAGE_SHIFT;
 	unsigned long chunk;
+	struct sk_buff *skb;
 	struct page *page;
 	int i;
 
+	*errcode = -EMSGSIZE;
 	/* Note this test could be relaxed, if we succeed to allocate
 	 * high order pages...
 	 */
-	if (unlikely(npages > MAX_SKB_FRAGS))
-		goto failure;
+	if (npages > MAX_SKB_FRAGS)
+		return NULL;
+
+	*errcode = -ENOBUFS;
+	skb = alloc_skb(header_len, gfp_mask);
+	if (!skb)
+		return NULL;
+
 	skb->truesize += npages << PAGE_SHIFT;
 
 	for (i = 0; npages > 0; i++) {
@@ -5430,10 +5305,9 @@ fill_page:
 
 failure:
 	kfree_skb(skb);
-	*errcode = -EMSGSIZE;
 	return NULL;
 }
-EXPORT_SYMBOL(alloc_skb_frags);
+EXPORT_SYMBOL(alloc_skb_with_frags);
 
 /* carve out the first off bytes from skb when off < headlen */
 static int pskb_carve_inside_header(struct sk_buff *skb, const u32 off,

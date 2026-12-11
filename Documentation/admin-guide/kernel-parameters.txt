@@ -430,10 +430,6 @@
 			embedded devices based on command line input.
 			See Documentation/block/cmdline-partition.txt
 
-	boot_cpus=	[SMP]
-			Rather than attempting to online all possible CPUs at
-			boot time, only online the specified set of CPUs.
-
 	boot_delay=	Milliseconds to delay each printk during boot.
 			Values larger than 10 seconds (10000) are changed to
 			no delay (0).
@@ -477,30 +473,21 @@
 	ccw_timeout_log [S390]
 			See Documentation/s390/CommonIO for details.
 
-	cgroup_disable= [KNL] Disable a particular controller or optional feature
-			Format: {name of the controller(s) or feature(s) to disable}
+	cgroup_disable= [KNL] Disable a particular controller
+			Format: {name of the controller(s) to disable}
 			The effects of cgroup_disable=foo are:
 			- foo isn't auto-mounted if you mount all cgroups in
 			  a single hierarchy
 			- foo isn't visible as an individually mountable
 			  subsystem
-			- if foo is an optional feature then the feature is
-			  disabled and corresponding cgroup files are not
-			  created
 			{Currently only "memory" controller deal with this and
 			cut the overhead, others just disable the usage. So
 			only cgroup_disable=memory is actually worthy}
-			Specifying "pressure" disables per-cgroup pressure
-			stall information accounting feature
 
-	cgroup_no_v1=	[KNL] Disable cgroup controllers and named hierarchies in v1
-			Format: { { controller | "all" | "named" }
-			          [,{ controller | "all" | "named" }...] }
+	cgroup_no_v1=	[KNL] Disable one, multiple, all cgroup controllers in v1
+			Format: { controller[,controller...] | "all" }
 			Like cgroup_disable, but only applies to cgroup v1;
 			the blacklisted controllers remain available in cgroup2.
-			"all" blacklists all controllers and "named" disables
-			named mounts. Specifying both "all" and "named" disables
-			all v1 hierarchies.
 
 	cgroup.memory=	[KNL] Pass options to the cgroup memory controller.
 			Format: <string>
@@ -850,11 +837,6 @@
 
 	dis_ucode_ldr	[X86] Disable the microcode loader.
 
-	dm=		[DM] Allows early creation of a device-mapper device.
-			See Documentation/device-mapper/boot.txt.
-
-	dmasound=	[HW,OSS] Sound subsystem buff
-
 	dma_debug=off	If the kernel is compiled with DMA_API_DEBUG support,
 			this option disables the debugging code at boot.
 
@@ -871,10 +853,6 @@
 			pass the driver to filter for as the parameter.
 			The filter can be disabled or changed to another
 			driver later using sysfs.
-
-	driver_async_probe=  [KNL]
-			List of driver names to be probed asynchronously.
-			Format: <driver_name1>,<driver_name2>...
 
 	drm_kms_helper.edid_firmware=[<connector>:]<file>[,[<connector>:]<file>]
 			Broken monitors, graphic adapters, KVMs and EDIDless
@@ -1610,15 +1588,6 @@
 
 	initrd=		[BOOT] Specify the location of the initial ramdisk
 
-	init_on_alloc=	[MM] Fill newly allocated pages and heap objects with
-			zeroes.
-			Format: 0 | 1
-			Default set by CONFIG_INIT_ON_ALLOC_DEFAULT_ON.
-
-	init_on_free=	[MM] Fill freed pages and heap objects with zeroes.
-			Format: 0 | 1
-			Default set by CONFIG_INIT_ON_FREE_DEFAULT_ON.
-
 	init_pkru=	[x86] Specify the default memory protection keys rights
 			register contents for all processes.  0x55555554 by
 			default (disallow access to all but pkey 0).  Can
@@ -2182,6 +2151,9 @@
 			five seconds, wait for five seconds, and so on.
 			This tests the locking primitive's ability to
 			transition abruptly to and from idle.
+
+	locktorture.torture_runnable= [BOOT]
+			Start locktorture running at boot time.
 
 	locktorture.torture_type= [KNL]
 			Specify the locking implementation to test.
@@ -3524,10 +3496,6 @@
 			before loading.
 			See Documentation/blockdev/ramdisk.txt.
 
-	psi=		[KNL] Enable or disable pressure stall information
-			tracking.
-			Format: <bool>
-
 	psmouse.proto=	[HW,MOUSE] Highest PS2 mouse protocol extension to
 			probe for; one of (bare|imps|exps|lifebook|any).
 	psmouse.rate=	[HW,MOUSE] Set desired mouse report rate, in reports
@@ -3594,9 +3562,7 @@
 				see CONFIG_RAS_CEC help text.
 
 	rcu_nocbs=	[KNL]
-			The argument is a cpu list, as described above,
-			except that the string "all" can be used to
-			specify every CPU on the system.
+			The argument is a cpu list, as described above.
 
 			In kernels built with CONFIG_RCU_NOCB_CPU=y, set
 			the specified list of CPUs to be no-callback CPUs.
@@ -3661,14 +3627,7 @@
 			Set required age in jiffies for a
 			given grace period before RCU starts
 			soliciting quiescent-state help from
-			rcu_note_context_switch().  If not specified, the
-			kernel will calculate a value based on the most
-			recent settings of rcutree.jiffies_till_first_fqs
-			and rcutree.jiffies_till_next_fqs.
-			This calculated value may be viewed in
-			rcutree.jiffies_to_sched_qs.  Any attempt to
-			set rcutree.jiffies_to_sched_qs will be
-			cheerfully overwritten.
+			rcu_note_context_switch().
 
 	rcutree.jiffies_till_first_fqs= [KNL]
 			Set delay from grace-period initialization to
@@ -3724,11 +3683,6 @@
 			This wake_up() will be accompanied by a
 			WARN_ONCE() splat and an ftrace_dump().
 
-	rcutree.sysrq_rcu= [KNL]
-			Commandeer a sysrq key to dump out Tree RCU's
-			rcu_node tree with an eye towards determining
-			why a new grace period has not yet started.
-
 	rcuperf.gp_async= [KNL]
 			Measure performance of asynchronous
 			grace-period primitives such as call_rcu().
@@ -3764,6 +3718,9 @@
 			the same as for rcuperf.nreaders.
 			N, where N is the number of CPUs
 
+	rcuperf.perf_runnable= [BOOT]
+			Start rcuperf running at boot time.
+
 	rcuperf.perf_type= [KNL]
 			Specify the RCU implementation to test.
 
@@ -3779,6 +3736,24 @@
 			Write-side holdoff between grace periods,
 			in microseconds.  The default of zero says
 			no holdoff.
+
+	rcutorture.cbflood_inter_holdoff= [KNL]
+			Set holdoff time (jiffies) between successive
+			callback-flood tests.
+
+	rcutorture.cbflood_intra_holdoff= [KNL]
+			Set holdoff time (jiffies) between successive
+			bursts of callbacks within a given callback-flood
+			test.
+
+	rcutorture.cbflood_n_burst= [KNL]
+			Set the number of bursts making up a given
+			callback-flood test.  Set this to zero to
+			disable callback-flood testing.
+
+	rcutorture.cbflood_n_per_burst= [KNL]
+			Set the number of callbacks to be registered
+			in a given burst of a callback-flood test.
 
 	rcutorture.fqs_duration= [KNL]
 			Set duration of force_quiescent_state bursts
@@ -3833,8 +3808,8 @@
 			Set time (s) after boot for CPU-hotplug testing.
 
 	rcutorture.onoff_interval= [KNL]
-			Set time (jiffies) between CPU-hotplug operations,
-			or zero to disable CPU-hotplug testing.
+			Set time (s) between CPU-hotplug operations, or
+			zero to disable CPU-hotplug testing.
 
 	rcutorture.shuffle_interval= [KNL]
 			Set task-shuffle interval (s).  Shuffling tasks
@@ -3851,9 +3826,6 @@
 
 	rcutorture.stall_cpu_holdoff= [KNL]
 			Time to wait (s) after boot before inducing stall.
-
-	rcutorture.stall_cpu_irqsoff= [KNL]
-			Disable interrupts while stalling if set.
 
 	rcutorture.stat_interval= [KNL]
 			Time (s) between statistics printk()s.
@@ -3878,6 +3850,9 @@
 	rcutorture.test_no_idle_hz= [KNL]
 			Test RCU's dyntick-idle handling.  See also the
 			rcutorture.shuffle_interval parameter.
+
+	rcutorture.torture_runnable= [BOOT]
+			Start rcutorture running at boot time.
 
 	rcutorture.torture_type= [KNL]
 			Specify the RCU implementation to test.
@@ -3922,6 +3897,12 @@
 
 	rcupdate.rcu_self_test= [KNL]
 			Run the RCU early boot self tests
+
+	rcupdate.rcu_self_test_bh= [KNL]
+			Run the RCU bh early boot self tests
+
+	rcupdate.rcu_self_test_sched= [KNL]
+			Run the RCU sched early boot self tests
 
 	rdinit=		[KNL]
 			Format: <full_path>
@@ -3998,17 +3979,6 @@
 		protect_image	Turn on image protection during restoration
 				(that will set all pages holding image data
 				during restoration read-only).
-
-	noswap_randomize
-			Kernel uses random disk offsets to help with wear-levelling
-			of SSD devices, while saving the hibernation snapshot image to
-			disk. Use this parameter to disable this feature for SSD
-			devices in scenarios when, such randomization is addressed at
-			the firmware level and hibenration image is not re-generated
-			frequently.
-			(Useful for improving hibernation resume time as snapshot pages
-			are available in disk serially and can be read in bigger chunks
-			without seeking)
 
 	retain_initrd	[RAM] Keep initrd memory after extraction
 
@@ -4260,9 +4230,9 @@
 			retpoline,generic - Retpolines
 			retpoline,lfence  - LFENCE; indirect branch
 			retpoline,amd     - alias for retpoline,lfence
-			eibrs		  - enhanced IBRS
-			eibrs,retpoline   - enhanced IBRS + Retpolines
-			eibrs,lfence      - enhanced IBRS + LFENCE
+			eibrs		  - Enhanced/Auto IBRS
+			eibrs,retpoline   - Enhanced/Auto IBRS + Retpolines
+			eibrs,lfence      - Enhanced/Auto IBRS + LFENCE
 			ibrs		  - use IBRS to protect kernel
 
 			Not specifying this option is equivalent to
@@ -5164,9 +5134,3 @@
 	xirc2ps_cs=	[NET,PCMCIA]
 			Format:
 			<irq>,<irq_mask>,<io>,<full_duplex>,<do_sound>,<lockup_hack>[,<irq2>[,<irq3>[,<irq4>]]]
-
-	eipv4=	[KNL] Sets ipv4 address at boot up for early ethernet.
-
-	eipv6=	[KNL] Sets ipv6 address at boot up for early ethernet.
-
-	ermac=	[KNL] Sets mac address at boot up for early ethernet.

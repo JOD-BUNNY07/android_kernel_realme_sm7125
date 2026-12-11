@@ -41,7 +41,6 @@ obj-$(CONFIG_VMWARE_BALLOON)	+= vmw_balloon.o
 obj-$(CONFIG_PCH_PHUB)		+= pch_phub.o
 obj-y				+= ti-st/
 obj-y				+= lis3lv02d/
-obj-$(CONFIG_AW8697_HAPTIC)		+=aw8697_haptic/
 obj-$(CONFIG_USB_SWITCH_FSA9480) += fsa9480.o
 obj-$(CONFIG_ALTERA_STAPL)	+=altera-stapl/
 obj-$(CONFIG_INTEL_MEI)		+= mei/
@@ -51,43 +50,12 @@ obj-$(CONFIG_SRAM)		+= sram.o
 obj-$(CONFIG_SRAM_EXEC)		+= sram-exec.o
 obj-y				+= mic/
 obj-$(CONFIG_GENWQE)		+= genwqe/
-obj-$(CONFIG_KPROFILES)         += kprofiles/
-obj-$(CONFIG_HDCP_QSEECOM)	+= hdcp_qseecom.o
-obj-$(CONFIG_HDCP_QSEECOM)	+= msm_hdcp.o
-obj-$(CONFIG_QSEECOM)		+= qseecom.o
-obj-$(CONFIG_PROFILER)      += profiler.o
 obj-$(CONFIG_ECHO)		+= echo/
 obj-$(CONFIG_VEXPRESS_SYSCFG)	+= vexpress-syscfg.o
 obj-$(CONFIG_CXL_BASE)		+= cxl/
-obj-$(CONFIG_ASPEED_LPC_CTRL)  += aspeed-lpc-ctrl.o
-obj-$(CONFIG_ASPEED_LPC_SNOOP) += aspeed-lpc-snoop.o
-obj-$(CONFIG_PCI_ENDPOINT_TEST)        += pci_endpoint_test.o
-obj-$(CONFIG_FPR_FPC) 	+= fpr_FingerprintCard/
-
-obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
-obj-$(CONFIG_MEMORY_STATE_TIME)	+= memory_state_time.o
-obj-$(CONFIG_QPNP_MISC) 	+= qpnp-misc.o
-
-obj-$(CONFIG_OKL4_USER_VIRQ)	+= okl4-virq.o
-obj-$(CONFIG_OKL4_RINGBUF)	+= okl4-ringbuf.o
-obj-$(CONFIG_TEST_IRQ_REQUESTER) += irq_requester.o
-
-#ifdef OPLUS_FEATURE_TP_BASIC
-#Qicai.Gu@BSP.TP, 2020/08/10, modify for rf cable monitor
-obj-$(CONFIG_OPLUS_RF_CABLE_MONITOR)	+= oplus_rf_cable_monitor.o
-#endif
-
-obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
-obj-$(CONFIG_MEMORY_STATE_TIME)	+= memory_state_time.o
-obj-$(CONFIG_QCOM_XR_SMRTVWR_MISC) += qcom-xr-smrtvwr-misc.o
-obj-$(CONFIG_TUSB1064_XR_MISC) += tusb1064.o
-obj-$(CONFIG_VXR200_XR_MISC) += vxr7200.o
-obj-$(CONFIG_BATTERY_SAVER)	+= battery_saver.o
-
-#ifdef OPLUS_FEATURE_TP_BASIC
-#Qicai.Gu@BSP.TP, 2020/08/10, modify for sim detect
-obj-$(CONFIG_SIM_DETECT)	+= sim_detect.o
-#endif
+obj-$(CONFIG_ASPEED_LPC_CTRL)	+= aspeed-lpc-ctrl.o
+obj-$(CONFIG_ASPEED_LPC_SNOOP)	+= aspeed-lpc-snoop.o
+obj-$(CONFIG_PCI_ENDPOINT_TEST)	+= pci_endpoint_test.o
 
 lkdtm-$(CONFIG_LKDTM)		+= lkdtm_core.o
 lkdtm-$(CONFIG_LKDTM)		+= lkdtm_bugs.o
@@ -98,7 +66,6 @@ lkdtm-$(CONFIG_LKDTM)		+= lkdtm_rodata_objcopy.o
 lkdtm-$(CONFIG_LKDTM)		+= lkdtm_usercopy.o
 
 KCOV_INSTRUMENT_lkdtm_rodata.o	:= n
-CFLAGS_lkdtm_rodata.o		+= $(DISABLE_LTO)
 
 OBJCOPYFLAGS :=
 OBJCOPYFLAGS_lkdtm_rodata_objcopy.o := \
@@ -106,7 +73,3 @@ OBJCOPYFLAGS_lkdtm_rodata_objcopy.o := \
 targets += lkdtm_rodata.o lkdtm_rodata_objcopy.o
 $(obj)/lkdtm_rodata_objcopy.o: $(obj)/lkdtm_rodata.o FORCE
 	$(call if_changed,objcopy)
-
-obj-$(CONFIG_OKL4_USER_VIPC)    += okl4-vipc.o
-obj-$(CONFIG_OKL4_GUEST)        += okl4-panic.o
-obj-$(CONFIG_OKL4_LINK_SHBUF)    += okl4-link-shbuf.o

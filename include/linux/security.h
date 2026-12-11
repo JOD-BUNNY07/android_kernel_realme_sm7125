@@ -306,6 +306,8 @@ int security_file_permission(struct file *file, int mask);
 int security_file_alloc(struct file *file);
 void security_file_free(struct file *file);
 int security_file_ioctl(struct file *file, unsigned int cmd, unsigned long arg);
+int security_file_ioctl_compat(struct file *file, unsigned int cmd,
+			       unsigned long arg);
 int security_mmap_file(struct file *file, unsigned long prot,
 			unsigned long flags);
 int security_mmap_addr(unsigned long addr);
@@ -823,6 +825,13 @@ static inline void security_file_free(struct file *file)
 
 static inline int security_file_ioctl(struct file *file, unsigned int cmd,
 				      unsigned long arg)
+{
+	return 0;
+}
+
+static inline int security_file_ioctl_compat(struct file *file,
+					     unsigned int cmd,
+					     unsigned long arg)
 {
 	return 0;
 }
@@ -1730,54 +1739,6 @@ static inline void securityfs_remove(struct dentry *dentry)
 
 #endif
 
-#ifdef CONFIG_BPF_SYSCALL
-union bpf_attr;
-struct bpf_map;
-struct bpf_prog;
-struct bpf_prog_aux;
-#ifdef CONFIG_SECURITY
-extern int security_bpf(int cmd, union bpf_attr *attr, unsigned int size);
-extern int security_bpf_map(struct bpf_map *map, fmode_t fmode);
-extern int security_bpf_prog(struct bpf_prog *prog);
-extern int security_bpf_map_alloc(struct bpf_map *map);
-extern void security_bpf_map_free(struct bpf_map *map);
-extern int security_bpf_prog_alloc(struct bpf_prog_aux *aux);
-extern void security_bpf_prog_free(struct bpf_prog_aux *aux);
-#else
-static inline int security_bpf(int cmd, union bpf_attr *attr,
-					     unsigned int size)
-{
-	return 0;
-}
-
-static inline int security_bpf_map(struct bpf_map *map, fmode_t fmode)
-{
-	return 0;
-}
-
-static inline int security_bpf_prog(struct bpf_prog *prog)
-{
-	return 0;
-}
-
-static inline int security_bpf_map_alloc(struct bpf_map *map)
-{
-	return 0;
-}
-
-static inline void security_bpf_map_free(struct bpf_map *map)
-{ }
-
-static inline int security_bpf_prog_alloc(struct bpf_prog_aux *aux)
-{
-	return 0;
-}
-
-static inline void security_bpf_prog_free(struct bpf_prog_aux *aux)
-{ }
-#endif /* CONFIG_SECURITY */
-#endif /* CONFIG_BPF_SYSCALL */
-
 #ifdef CONFIG_SECURITY
 
 static inline char *alloc_secdata(void)
@@ -1801,51 +1762,5 @@ static inline void free_secdata(void *secdata)
 { }
 #endif /* CONFIG_SECURITY */
 
-#ifdef CONFIG_PERF_EVENTS
-struct perf_event_attr;
-struct perf_event;
-
-#ifdef CONFIG_SECURITY
-extern int security_perf_event_open(struct perf_event_attr *attr, int type);
-extern int security_perf_event_alloc(struct perf_event *event);
-extern void security_perf_event_free(struct perf_event *event);
-extern int security_perf_event_read(struct perf_event *event);
-extern int security_perf_event_write(struct perf_event *event);
-#else
-static inline int security_perf_event_open(struct perf_event_attr *attr,
-					   int type)
-{
-	return 0;
-}
-
-static inline int security_perf_event_alloc(struct perf_event *event)
-{
-	return 0;
-}
-
-static inline void security_perf_event_free(struct perf_event *event)
-{
-}
-
-static inline int security_perf_event_read(struct perf_event *event)
-{
-	return 0;
-}
-
-static inline int security_perf_event_write(struct perf_event *event)
-{
-	return 0;
-}
-#endif /* CONFIG_SECURITY */
-#endif /* CONFIG_PERF_EVENTS */
-#ifdef CONFIG_OPLUS_SECURE_GUARD
-#ifdef CONFIG_SECURITY
-extern int get_current_security_context(char **context, u32 *context_len);
-#else
-static inline int get_current_security_context(char **context, u32 *context_len)
-{
-	return -EOPNOTSUPP;
-}
-#endif
-#endif /* CONFIG_OPLUS_SECURE_GUARD */
 #endif /* ! __LINUX_SECURITY_H */
+

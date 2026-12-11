@@ -77,7 +77,7 @@
 #include <linux/pti.h>
 #include <linux/blkdev.h>
 #include <linux/elevator.h>
-#include <linux/sched/clock.h>
+#include <linux/sched_clock.h>
 #include <linux/sched/task.h>
 #include <linux/sched/task_stack.h>
 #include <linux/context_tracking.h>
@@ -93,14 +93,6 @@
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
-#include <soc/qcom/boot_stats.h>
-
-#include "do_mounts.h"
-
-//#ifdef OPLUS_FEATURE_PHOENIX
-// Kun.Hu@TECH.BSP.Stability.PHOENIX_PROJECT 2019/06/11, Add for phoenix project
-#include "../drivers/soc/oplus/system/oppo_phoenix/oppo_phoenix.h"
-//#endif  //OPLUS_FEATURE_PHOENIX
 
 static int kernel_init(void *);
 
@@ -514,8 +506,6 @@ static void __init mm_init(void)
 	pti_init();
 }
 
-void __init init_sync_kmem_pool(void);
-void __init init_dma_buf_kmem_pool(void);
 asmlinkage __visible void __init start_kernel(void)
 {
 	char *command_line;
@@ -570,12 +560,6 @@ asmlinkage __visible void __init start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_init();
-
-//#ifdef OPLUS_FEATURE_PHOENIX
-	// Kun.Hu@PSW.TECH.RELIABILTY, 2018/11/15, add for project phoenix(hang oppo)
-	if(phx_set_boot_stage)
-		phx_set_boot_stage(KERNEL_MM_INIT_DONE);
-//#endif //OPLUS_FEATURE_PHOENIX
 
 	ftrace_init();
 
@@ -632,7 +616,7 @@ asmlinkage __visible void __init start_kernel(void)
 	random_init(command_line);
 	boot_init_stack_canary();
 
-	sched_clock_init();
+	sched_clock_postinit();
 	printk_safe_init();
 	perf_event_init();
 	profile_init();
@@ -640,11 +624,6 @@ asmlinkage __visible void __init start_kernel(void)
 	WARN(!irqs_disabled(), "Interrupts were enabled early\n");
 	early_boot_irqs_disabled = false;
 	local_irq_enable();
-//#ifdef OPLUS_FEATURE_PHOENIX
-	// Kun.Hu@TECH.BSP.Stability.PHOENIX_PROJECT 2019/06/11, Add for phoenix project
-	if(phx_set_boot_stage)
-		phx_set_boot_stage(KERNEL_LOCAL_IRQ_ENABLE);
-//#endif
 
 	kmem_cache_init_late();
 
@@ -710,8 +689,6 @@ asmlinkage __visible void __init start_kernel(void)
 	cgroup_init();
 	taskstats_init_early();
 	delayacct_init();
-	init_sync_kmem_pool();
-	init_dma_buf_kmem_pool();
 
 
 	acpi_subsystem_init();
@@ -930,20 +907,10 @@ static void __init do_basic_setup(void)
 	cpuset_init_smp();
 	shmem_init();
 	driver_init();
-//#ifdef OPLUS_FEATURE_PHOENIX
-	// Kun.Hu@TECH.BSP.Stability.PHOENIX_PROJECT 2019/06/11, Add for phoenix project
-	if(phx_set_boot_stage)
-		phx_set_boot_stage(KERNEL_DRIVER_INIT_DONE);
-//#endif
 	init_irq_proc();
 	do_ctors();
 	usermodehelper_enable();
 	do_initcalls();
-//#ifdef OPLUS_FEATURE_PHOENIX
-	// Kun.Hu@TECH.BSP.Stability.PHOENIX_PROJECT 2019/06/11, Add for phoenix project
-	if(phx_set_boot_stage)
-		phx_set_boot_stage(KERNEL_DO_INITCALLS_DONE);
-//#endif
 }
 
 static void __init do_pre_smp_initcalls(void)
@@ -1026,9 +993,7 @@ static inline void mark_readonly(void)
 static int __ref kernel_init(void *unused)
 {
 	int ret;
-#ifdef CONFIG_EARLY_SERVICES
-	int status = 0;
-#endif
+
 	kernel_init_freeable();
 	/* need to finish all async __init code before freeing the memory */
 	async_synchronize_full();
@@ -1039,23 +1004,6 @@ static int __ref kernel_init(void *unused)
 	numa_default_policy();
 
 	rcu_end_inkernel_boot();
-	place_marker("M - DRIVER Kernel Boot Done");
-
-#ifdef CONFIG_EARLY_SERVICES
-	status = get_early_services_status();
-	if (status) {
-		struct kstat stat;
-		/* Wait for early services SE policy load completion signal */
-		while (vfs_stat("/dev/sedone", &stat) != 0)
-			;
-	}
-#endif
-
-//#ifdef OPLUS_FEATURE_PHOENIX
-        // Kun.Hu@TECH.BSP.Stability.PHOENIX_PROJECT 2019/06/11, Add for phoenix project
-        if(phx_set_boot_stage)
-                phx_set_boot_stage(KERNEL_INIT_DONE);
-//#endif
 
 	if (ramdisk_execute_command) {
 		ret = run_init_process(ramdisk_execute_command);
@@ -1123,11 +1071,6 @@ static noinline void __init kernel_init_freeable(void)
 
 	do_basic_setup();
 
-//#ifdef OPLUS_FEATURE_PHOENIX
-	// Kun.Hu@TECH.BSP.Stability.PHOENIX_PROJECT 2019/06/11, Add for phoenix project
-	if(phx_set_boot_stage)
-		phx_set_boot_stage(KERNEL_DO_BASIC_SETUP_DONE);
-//#endif
 	/* Open the /dev/console on the rootfs, this should never fail */
 	if (sys_open((const char __user *) "/dev/console", O_RDWR, 0) < 0)
 		pr_err("Warning: unable to open an initial console.\n");
@@ -1146,7 +1089,6 @@ static noinline void __init kernel_init_freeable(void)
 		ramdisk_execute_command = NULL;
 		prepare_namespace();
 	}
-	launch_early_services();
 
 	/*
 	 * Ok, we have completed the initial bootup, and

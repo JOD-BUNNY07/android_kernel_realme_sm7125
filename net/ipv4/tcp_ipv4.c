@@ -85,20 +85,6 @@
 #include <crypto/hash.h>
 #include <linux/scatterlist.h>
 
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-/*
-*Ruansong@PSW.NW.DATA.213600, 2020/06/01
-*Add for classify glink wakeup services
-*/
-#include <net/oplus_nwpower.h>
-extern atomic_t oplus_tcp_is_input;
-extern atomic_t ipa_wakeup_hook_boot;
-extern atomic_t custom_rule_penetrate_bpf_boot;
-extern struct work_struct oplus_tcp_input_hook_work;
-extern struct oplus_tcp_hook_struct oplus_tcp_input_hook;
-extern struct timespec oplus_tcp_last_transmission_stamp;
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
-
 #ifdef CONFIG_TCP_MD5SIG
 static int tcp_v4_md5_hash_hdr(char *md5_hash, const struct tcp_md5sig_key *key,
 			       __be32 daddr, __be32 saddr, const struct tcphdr *th);
@@ -576,9 +562,16 @@ void __tcp_v4_send_check(struct sk_buff *skb, __be32 saddr, __be32 daddr)
 {
 	struct tcphdr *th = tcp_hdr(skb);
 
-	th->check = ~tcp_v4_check(skb->len, saddr, daddr, 0);
-	skb->csum_start = skb_transport_header(skb) - skb->head;
-	skb->csum_offset = offsetof(struct tcphdr, check);
+	if (skb->ip_summed == CHECKSUM_PARTIAL) {
+		th->check = ~tcp_v4_check(skb->len, saddr, daddr, 0);
+		skb->csum_start = skb_transport_header(skb) - skb->head;
+		skb->csum_offset = offsetof(struct tcphdr, check);
+	} else {
+		th->check = tcp_v4_check(skb->len, saddr, daddr,
+					 csum_partial(th,
+						      th->doff << 2,
+						      skb->csum));
+	}
 }
 
 /* This routine computes an IPv4 TCP checksum. */
@@ -1582,13 +1575,13 @@ int tcp_v4_early_demux(struct sk_buff *skb)
 
 bool tcp_add_backlog(struct sock *sk, struct sk_buff *skb)
 {
-        u32 limit;
+	u32 limit = sk->sk_rcvbuf + sk->sk_sndbuf;
 
 	/* Only socket owner can try to collapse/prune rx queues
 	 * to reduce memory overhead, so add a little headroom here.
 	 * Few sockets backlog are possibly concurrently non empty.
 	 */
-	limit = READ_ONCE(sk->sk_rcvbuf) + READ_ONCE(sk->sk_sndbuf) + 64*1024;
+	limit += 64*1024;
 
 	/* In case all data was pulled from skb frags (in __pskb_pull_tail()),
 	 * we can fix skb->truesize to its real value to avoid future drops.
@@ -1657,29 +1650,6 @@ int tcp_v4_rcv(struct sk_buff *skb)
 	struct sock *sk;
 	int ret;
 
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-	/*
-	*Ruansong@PSW.NW.DATA.213700, 2020/06/01.
-	*Add for classify glink wakeup services.
-	*/
-	struct timespec now_ts;
-	struct iphdr *tmp_iph;
-	bool sch_work = false;
-
-	if (atomic_read(&ipa_wakeup_hook_boot) == 1) {
-		if (atomic_read(&oplus_tcp_is_input) == 0) {
-			now_ts = current_kernel_time();
-			tmp_iph = ip_hdr(skb);
-			if (((now_ts.tv_sec * 1000 + now_ts.tv_nsec / 1000000) - (oplus_tcp_last_transmission_stamp.tv_sec * 1000 + oplus_tcp_last_transmission_stamp.tv_nsec / 1000000)) > OPLUS_TRANSMISSION_INTERVAL) {
-				atomic_set(&oplus_tcp_is_input, 1);
-				oplus_tcp_input_hook.ipv4_addr = tmp_iph->saddr;
-				oplus_tcp_input_hook.is_ipv6 = false;
-			}
-		}
-		oplus_tcp_last_transmission_stamp = current_kernel_time();
-	}
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
-
 	if (skb->pkt_type != PACKET_HOST)
 		goto discard_it;
 
@@ -1711,25 +1681,6 @@ lookup:
 			       th->dest, sdif, &refcounted);
 	if (!sk)
 		goto no_tcp_socket;
-
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-	/*
-	*Ruansong@PSW.NW.DATA.213800, 2020/06/01.
-	*Add for classify glink wakeup services.
-	*/
-	if (atomic_read(&ipa_wakeup_hook_boot) == 1) {
-		if (atomic_read(&oplus_tcp_is_input) == 1 && !sch_work) {
-			if (sk->sk_state != TCP_TIME_WAIT) {
-				oplus_tcp_input_hook.uid = from_kuid_munged(&init_user_ns, sk->sk_uid);
-				oplus_tcp_input_hook.pid = sk->sk_oplus_pid;
-			}
-			schedule_work(&oplus_tcp_input_hook_work);
-			sch_work = true;
-		}
-		sk->oplus_last_rcv_stamp[0] = sk->oplus_last_rcv_stamp[1];
-		sk->oplus_last_rcv_stamp[1] = oplus_tcp_last_transmission_stamp.tv_sec * 1000 + oplus_tcp_last_transmission_stamp.tv_nsec / 1000000;
-	}
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
 
 process:
 	if (sk->sk_state == TCP_TIME_WAIT)
@@ -1808,7 +1759,6 @@ process:
 
 	sk_incoming_cpu_update(sk);
 
-	sk_defer_free_flush(sk);
 	bh_lock_sock_nested(sk);
 	tcp_segs_in(tcp_sk(sk), skb);
 	ret = 0;
@@ -1841,16 +1791,6 @@ bad_packet:
 	}
 
 discard_it:
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-	/*
-	*Ruansong@PSW.NW.DATA.213900, 2020/06/01.
-	*Add for classify glink wakeup services.
-	*/
-	if (atomic_read(&ipa_wakeup_hook_boot) == 1 && atomic_read(&oplus_tcp_is_input) == 1 && !sch_work) {
-		schedule_work(&oplus_tcp_input_hook_work);
-		sch_work = true;
-	}
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
 	/* Discard frame. */
 	kfree_skb(skb);
 	return 0;
@@ -2341,7 +2281,6 @@ static void get_tcp4_sock(struct sock *sk, struct seq_file *f, int i)
 	__be32 src = inet->inet_rcv_saddr;
 	__u16 destp = ntohs(inet->inet_dport);
 	__u16 srcp = ntohs(inet->inet_sport);
-	__u8 seq_state = sk->sk_state;
 	int rx_queue;
 	int state;
 
@@ -2361,9 +2300,6 @@ static void get_tcp4_sock(struct sock *sk, struct seq_file *f, int i)
 		timer_expires = jiffies;
 	}
 
-	if (inet->transparent)
-		seq_state |= 0x80;
-
 	state = sk_state_load(sk);
 	if (state == TCP_LISTEN)
 		rx_queue = sk->sk_ack_backlog;
@@ -2375,7 +2311,7 @@ static void get_tcp4_sock(struct sock *sk, struct seq_file *f, int i)
 
 	seq_printf(f, "%4d: %08X:%04X %08X:%04X %02X %08X:%08X %02X:%08lX "
 			"%08X %5u %8d %lu %d %pK %lu %lu %u %u %d",
-		i, src, srcp, dest, destp, seq_state,
+		i, src, srcp, dest, destp, state,
 		tp->write_seq - tp->snd_una,
 		rx_queue,
 		timer_active,
@@ -2387,7 +2323,7 @@ static void get_tcp4_sock(struct sock *sk, struct seq_file *f, int i)
 		refcount_read(&sk->sk_refcnt), sk,
 		jiffies_to_clock_t(icsk->icsk_rto),
 		jiffies_to_clock_t(icsk->icsk_ack.ato),
-		(icsk->icsk_ack.quick << 1) | inet_csk_in_pingpong_mode(sk),
+		(icsk->icsk_ack.quick << 1) | icsk->icsk_ack.pingpong,
 		tp->snd_cwnd,
 		state == TCP_LISTEN ?
 		    fastopenq->max_qlen :
@@ -2564,7 +2500,7 @@ static int __net_init tcp_sk_init(struct net *net)
 		*per_cpu_ptr(net->ipv4.tcp_sk, cpu) = sk;
 	}
 
-	net->ipv4.sysctl_tcp_ecn = 1;
+	net->ipv4.sysctl_tcp_ecn = 2;
 	net->ipv4.sysctl_tcp_ecn_fallback = 1;
 
 	net->ipv4.sysctl_tcp_base_mss = TCP_BASE_MSS;
@@ -2578,7 +2514,7 @@ static int __net_init tcp_sk_init(struct net *net)
 
 	net->ipv4.sysctl_tcp_syn_retries = TCP_SYN_RETRIES;
 	net->ipv4.sysctl_tcp_synack_retries = TCP_SYNACK_RETRIES;
-	net->ipv4.sysctl_tcp_syncookies = 0;
+	net->ipv4.sysctl_tcp_syncookies = 1;
 	net->ipv4.sysctl_tcp_reordering = TCP_FASTRETRANS_THRESH;
 	net->ipv4.sysctl_tcp_retries1 = TCP_RETR1;
 	net->ipv4.sysctl_tcp_retries2 = TCP_RETR2;
@@ -2595,12 +2531,7 @@ static int __net_init tcp_sk_init(struct net *net)
 	net->ipv4.sysctl_tcp_sack = 1;
 	net->ipv4.sysctl_tcp_window_scaling = 1;
 	net->ipv4.sysctl_tcp_timestamps = 1;
-	net->ipv4.sysctl_tcp_default_init_rwnd = TCP_INIT_CWND * 2;
-
-	#ifdef OPLUS_BUG_STABILITY
-        //PengHao@CONNECTIVITY.WIFI.INTERNET.1854960,2019/03/30,add for disable tcp random timestamp,some networks limit tcp syn before login
-	net->ipv4.sysctl_tcp_random_timestamp = 1;
-	#endif /* OPLUS_BUG_STABILITY */
+	net->ipv4.sysctl_tcp_early_retrans = 3;
 
 	return 0;
 fail:

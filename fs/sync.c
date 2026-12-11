@@ -9,7 +9,7 @@
 #include <linux/slab.h>
 #include <linux/export.h>
 #include <linux/namei.h>
-#include <linux/sched/xacct.h>
+#include <linux/sched.h>
 #include <linux/writeback.h>
 #include <linux/syscalls.h>
 #include <linux/linkage.h>
@@ -17,22 +17,6 @@
 #include <linux/quotaops.h>
 #include <linux/backing-dev.h>
 #include "internal.h"
-
-#ifdef OPLUS_FEATURE_HEALTHINFO
-// wenbin.liu@PSW.BSP.MM, 2018/05/02
-// Add for get cpu load
-#ifdef CONFIG_OPPO_HEALTHINFO
-#include <soc/oplus/oppo_healthinfo.h>
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
-#if defined(OPLUS_FEATURE_IOMONITOR) && defined(CONFIG_IOMONITOR)
-#include <linux/iomonitor/iomonitor.h>
-#include <linux/iomonitor/iotrace.h>
-DEFINE_TRACE(syscall_sync_timeout);
-#endif /*OPLUS_FEATURE_IOMONITOR*/
-#ifdef CONFIG_DYNAMIC_FSYNC
-#include <linux/dyn_sync_cntrl.h>
-#endif
 
 #define VALID_FLAGS (SYNC_FILE_RANGE_WAIT_BEFORE|SYNC_FILE_RANGE_WRITE| \
 			SYNC_FILE_RANGE_WAIT_AFTER)
@@ -110,30 +94,6 @@ static void fdatawait_one_bdev(struct block_device *bdev, void *arg)
 	 */
 	filemap_fdatawait_keep_errors(bdev->bd_inode->i_mapping);
 }
-
-#ifdef CONFIG_DYNAMIC_FSYNC
-/*
- * Sync all the data for all the filesystems (called by sys_sync() and
- * emergency sync)
- */
-void sync_filesystems(int nowait)
-{
-	/*
-	 * Sync twice to reduce the possibility we skipped some inodes / pages
-	 * because they were temporarily locked
-	 */
-
-	iterate_supers(sync_inodes_one_sb, &nowait);
-	iterate_supers(sync_fs_one_sb, &nowait);
-	iterate_bdevs(fdatawrite_one_bdev, NULL);
-	iterate_bdevs(fdatawait_one_bdev, NULL);
-
-	iterate_supers(sync_inodes_one_sb, &nowait);
-	iterate_supers(sync_fs_one_sb, &nowait);
-	iterate_bdevs(fdatawrite_one_bdev, NULL);
-	iterate_bdevs(fdatawait_one_bdev, NULL);
-}
-#endif
 
 /*
  * Sync everything. We start by waking flusher threads so that most of
@@ -225,11 +185,6 @@ int vfs_fsync_range(struct file *file, loff_t start, loff_t end, int datasync)
 {
 	struct inode *inode = file->f_mapping->host;
 
-#ifdef CONFIG_DYNAMIC_FSYNC
-	if (dyn_fsync_active && suspend_active)
-		return 0;
-#endif
-
 	if (!file->f_op->fsync)
 		return -EINVAL;
 	if (!datasync && (inode->i_state & I_DIRTY_TIME)) {
@@ -260,47 +215,21 @@ static int do_fsync(unsigned int fd, int datasync)
 {
 	struct fd f = fdget(fd);
 	int ret = -EBADF;
-#ifdef OPLUS_FEATURE_HEALTHINFO
-// wenbin.liu@PSW.BSP.MM, 2018/08/06
-// Add for record  fsync  time
-#ifdef CONFIG_OPPO_HEALTHINFO
-    unsigned long fsync_time = jiffies;
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
+
 	if (f.file) {
 		ret = vfs_fsync(f.file, datasync);
 		fdput(f);
-#if defined(OPLUS_FEATURE_IOMONITOR) && defined(CONFIG_IOMONITOR) && defined(OPLUS_FEATURE_HEALTHINFO)
-		iomonitor_update_fs_stats(FS_FSYNC, 1);
-		trace_syscall_sync_timeout(f.file, jiffies_to_msecs(jiffies - fsync_time));
-#endif /*OPLUS_FEATURE_IOMONITOR & CONFIG_OPPO_HEALTHINFO*/
-		inc_syscfs(current);
 	}
-#ifdef OPLUS_FEATURE_HEALTHINFO
-// wenbin.liu@PSW.BSP.MM, 2018/08/06
-// Add for record  fsync  time
-#ifdef CONFIG_OPPO_HEALTHINFO
-	ohm_schedstats_record(OHM_SCHED_FSYNC, current, jiffies_to_msecs(jiffies - fsync_time));
-#endif
-#endif /* OPLUS_FEATURE_HEALTHINFO */
 	return ret;
 }
 
 SYSCALL_DEFINE1(fsync, unsigned int, fd)
 {
-#ifdef CONFIG_DYNAMIC_FSYNC
-	if (dyn_fsync_active && suspend_active)
-		return 0;
-#endif
 	return do_fsync(fd, 0);
 }
 
 SYSCALL_DEFINE1(fdatasync, unsigned int, fd)
 {
-#ifdef CONFIG_DYNAMIC_FSYNC
-	if (dyn_fsync_active && suspend_active)
-		return 0;
-#endif
 	return do_fsync(fd, 1);
 }
 
@@ -359,11 +288,6 @@ SYSCALL_DEFINE4(sync_file_range, int, fd, loff_t, offset, loff_t, nbytes,
 	struct address_space *mapping;
 	loff_t endbyte;			/* inclusive */
 	umode_t i_mode;
-
-#ifdef CONFIG_DYNAMIC_FSYNC
-	if (dyn_fsync_active && suspend_active)
-		return 0;
-#endif
 
 	ret = -EINVAL;
 	if (flags & ~VALID_FLAGS)
@@ -440,9 +364,5 @@ out:
 SYSCALL_DEFINE4(sync_file_range2, int, fd, unsigned int, flags,
 				 loff_t, offset, loff_t, nbytes)
 {
-#ifdef CONFIG_DYNAMIC_FSYNC
-	if (dyn_fsync_active && suspend_active)
-		return 0;
-#endif
 	return sys_sync_file_range(fd, offset, nbytes, flags);
 }

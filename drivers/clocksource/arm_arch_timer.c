@@ -29,7 +29,6 @@
 #include <linux/acpi.h>
 
 #include <asm/arch_timer.h>
-#include <asm/traps.h>
 #include <asm/virt.h>
 
 #include <clocksource/arm_arch_timer.h>
@@ -53,8 +52,6 @@
 #define CNTFRQ		0x10
 #define CNTP_TVAL	0x28
 #define CNTP_CTL	0x2c
-#define CNTCVAL_LO	0x30
-#define CNTCVAL_HI	0x34
 #define CNTV_TVAL	0x38
 #define CNTV_CTL	0x3c
 
@@ -80,7 +77,6 @@ static bool arch_timer_mem_use_virtual;
 static bool arch_counter_suspend_stop;
 static bool vdso_default = true;
 
-static cpumask_t evtstrm_available = CPU_MASK_NONE;
 static bool evtstrm_enable = IS_ENABLED(CONFIG_ARM_ARCH_TIMER_EVTSTREAM);
 
 static int __init early_evtstrm_cfg(char *buf)
@@ -759,7 +755,6 @@ static void arch_timer_evtstrm_enable(int divider)
 #ifdef CONFIG_COMPAT
 	compat_elf_hwcap |= COMPAT_HWCAP_EVTSTRM;
 #endif
-	cpumask_set_cpu(smp_processor_id(), &evtstrm_available);
 }
 
 static void arch_timer_configure_evtstream(void)
@@ -803,7 +798,7 @@ static void arch_counter_set_user_access(void)
 	 */
 	if (arch_timer_this_cpu_has_cntvct_wa())
 		pr_info("CPU%d: Trapping CNTVCT access\n", smp_processor_id());
-	else if (IS_ENABLED(CONFIG_ARM_ARCH_TIMER_VCT_ACCESS))
+	else
 		cntkctl |= ARCH_TIMER_USR_VCT_ACCESS_EN;
 
 	arch_timer_set_cntkctl(cntkctl);
@@ -893,33 +888,6 @@ u32 arch_timer_get_rate(void)
 	return arch_timer_rate;
 }
 
-void arch_timer_mem_get_cval(u32 *lo, u32 *hi)
-{
-	u32 ctrl;
-
-	*lo = *hi = ~0U;
-
-	if (!arch_counter_base)
-		return;
-
-	ctrl = readl_relaxed(arch_counter_base + CNTV_CTL);
-
-	if (ctrl & ARCH_TIMER_CTRL_ENABLE) {
-		*lo = readl_relaxed(arch_counter_base + CNTCVAL_LO);
-		*hi = readl_relaxed(arch_counter_base + CNTCVAL_HI);
-	}
-}
-
-bool arch_timer_evtstrm_available(void)
-{
-	/*
-	 * We might get called from a preemptible context. This is fine
-	 * because availability of the event stream should be always the same
-	 * for a preemptible context and context where we might resume a task.
-	 */
-	return cpumask_test_cpu(raw_smp_processor_id(), &evtstrm_available);
-}
-
 static u64 arch_counter_get_cntvct_mem(void)
 {
 	u32 vct_lo, vct_hi, tmp_hi;
@@ -985,8 +953,6 @@ static int arch_timer_dying_cpu(unsigned int cpu)
 {
 	struct clock_event_device *clk = this_cpu_ptr(arch_timer_evt);
 
-	cpumask_clear_cpu(smp_processor_id(), &evtstrm_available);
-
 	arch_timer_stop(clk);
 	return 0;
 }
@@ -996,16 +962,10 @@ static DEFINE_PER_CPU(unsigned long, saved_cntkctl);
 static int arch_timer_cpu_pm_notify(struct notifier_block *self,
 				    unsigned long action, void *hcpu)
 {
-	if (action == CPU_PM_ENTER) {
+	if (action == CPU_PM_ENTER)
 		__this_cpu_write(saved_cntkctl, arch_timer_get_cntkctl());
-
-		cpumask_clear_cpu(smp_processor_id(), &evtstrm_available);
-	} else if (action == CPU_PM_ENTER_FAILED || action == CPU_PM_EXIT) {
+	else if (action == CPU_PM_ENTER_FAILED || action == CPU_PM_EXIT)
 		arch_timer_set_cntkctl(__this_cpu_read(saved_cntkctl));
-
-		if (elf_hwcap & HWCAP_EVTSTRM)
-			cpumask_set_cpu(smp_processor_id(), &evtstrm_available);
-	}
 	return NOTIFY_OK;
 }
 
@@ -1080,6 +1040,7 @@ static int __init arch_timer_register(void)
 	err = arch_timer_cpu_pm_init();
 	if (err)
 		goto out_unreg_notify;
+
 
 	/* Register and immediately configure the timer on the boot CPU */
 	err = cpuhp_setup_state(CPUHP_AP_ARM_ARCH_TIMER_STARTING,
@@ -1172,15 +1133,9 @@ static bool __init arch_timer_needs_of_probing(void)
 
 static int __init arch_timer_common_init(void)
 {
-	int ret;
-
 	arch_timer_banner(arch_timers_present);
 	arch_counter_register(arch_timers_present);
-	ret = arch_timer_arch_init();
-	if (!ret)
-		clocksource_select_force();
-
-	return ret;
+	return arch_timer_arch_init();
 }
 
 /**
@@ -1449,7 +1404,6 @@ static int __init arch_timer_mem_of_init(struct device_node *np)
 	ret = arch_timer_mem_frame_register(frame);
 	if (!ret && !arch_timer_needs_of_probing())
 		ret = arch_timer_common_init();
-	get_pct_hook_init();
 out:
 	kfree(timer_mem);
 	return ret;

@@ -59,29 +59,6 @@
 #include "braille.h"
 #include "internal.h"
 
-#ifdef OPLUS_FEATURE_POWERINFO_FTM
-//Nanwei.Deng@BSP.CHG.Basic 2018/05/01  Add for debug console reg issue 969323*/
-#include <soc/oppo/boot_mode.h>
-static bool __read_mostly printk_disable_uart = true; /*set true avoid early console output*/
-static int __init printk_uart_disabled(char *str)
-{
-	if (str[0] == '1')
-		printk_disable_uart = true;
-	else
-		printk_disable_uart = false;
-	return 0;
-}
-early_param("printk.disable_uart", printk_uart_disabled);
-
-bool oem_disable_uart(void)
-{
-	return printk_disable_uart;
-}
-#endif /*OPLUS_FEATURE_POWERINFO_FTM*/
-#ifdef CONFIG_EARLY_PRINTK_DIRECT
-extern void printascii(char *);
-#endif
-
 int console_printk[4] = {
 	CONSOLE_LOGLEVEL_DEFAULT,	/* console_loglevel */
 	MESSAGE_LOGLEVEL_DEFAULT,	/* default_message_loglevel */
@@ -612,19 +589,6 @@ static int log_store(int facility, int level,
 	u32 size, pad_len;
 	u16 trunc_msg_len = 0;
 
-	#ifdef OPLUS_FEATURE_CHG_BASIC
-	//part 1/2: yixue.ge 2015-04-22 add for add cpu number and current id and current comm to kmsg
-	int this_cpu = smp_processor_id();
-	char tbuf[64];
-	unsigned tlen;
-	if (console_suspended == 0) {
-		tlen = snprintf(tbuf, sizeof(tbuf), " (%x)[%d:%s]",
-			this_cpu, current->pid, current->comm);
-	} else {
-		tlen = snprintf(tbuf, sizeof(tbuf), " %x)", this_cpu);
-	}
-	text_len += tlen;
-	#endif //add end part 1/3
 	/* number of '\0' padding bytes to next message */
 	size = msg_used_size(text_len, dict_len, &pad_len);
 
@@ -649,13 +613,7 @@ static int log_store(int facility, int level,
 
 	/* fill message */
 	msg = (struct printk_log *)(log_buf + log_next_idx);
-	#ifndef OPLUS_FEATURE_CHG_BASIC
-	//part 2/2: yixue.ge 2015-04-22 add for add cpu number and current id and current comm to kmsg
 	memcpy(log_text(msg), text, text_len);
-	#else
-	memcpy(log_text(msg), tbuf, tlen);
-	memcpy(log_text(msg) + tlen, text, text_len-tlen);
-	#endif //add end part 3/3
 	msg->text_len = text_len;
 	if (trunc_msg_len) {
 		memcpy(log_text(msg) + text_len, trunc_msg, trunc_msg_len);
@@ -808,9 +766,6 @@ static ssize_t devkmsg_write(struct kiocb *iocb, struct iov_iter *from)
 	size_t len = iov_iter_count(from);
 	ssize_t ret = len;
 
-	/* Don't allow userspace to write to /dev/kmesg */
-	return len;
-
 	if (!user || len > LOG_LINE_MAX)
 		return -EINVAL;
 
@@ -856,18 +811,10 @@ static ssize_t devkmsg_write(struct kiocb *iocb, struct iov_iter *from)
 			endp++;
 			len -= endp - line;
 			line = endp;
-           		if(strncmp(line, "logd: Skipping", sizeof("logd: Skipping")))
-				goto ignore;
-                }
-	}
-
-	if (unlikely(strncmp("healthd", line, 7) == 0 || strncmp("Trustonic TEE", line, 13) == 0))
-	{
-		return len;
+		}
 	}
 
 	printk_emit(facility, level, NULL, 0, "%s", line);
-ignore:
 	kfree(buf);
 	return ret;
 }
@@ -1019,9 +966,7 @@ static int devkmsg_open(struct inode *inode, struct file *file)
 	if (!user)
 		return -ENOMEM;
 
-	/* Lijingxiang@BSP.Kernel.Debug,2020/07/17, Modify for debug kernel init */
-	ratelimit_state_init(&user->rs, HZ, 300);
-
+	ratelimit_default_init(&user->rs);
 	ratelimit_set_flags(&user->rs, RATELIMIT_MSG_ON_RELEASE);
 
 	mutex_init(&user->lock);
@@ -1353,11 +1298,13 @@ static size_t msg_print_text(const struct printk_log *msg, bool syslog, char *bu
 
 static int syslog_print(char __user *buf, int size)
 {
-	char text[LOG_LINE_MAX + PREFIX_MAX];
+	char *text;
 	struct printk_log *msg;
 	int len = 0;
 
-	memset(&text, 0, LOG_LINE_MAX + PREFIX_MAX);
+	text = kmalloc(LOG_LINE_MAX + PREFIX_MAX, GFP_KERNEL);
+	if (!text)
+		return -ENOMEM;
 
 	while (size > 0) {
 		size_t n;
@@ -1406,15 +1353,18 @@ static int syslog_print(char __user *buf, int size)
 		buf += n;
 	}
 
+	kfree(text);
 	return len;
 }
 
 static int syslog_print_all(char __user *buf, int size, bool clear)
 {
-	char text[LOG_LINE_MAX + PREFIX_MAX];
+	char *text;
 	int len = 0;
 
-	memset(&text, 0, LOG_LINE_MAX + PREFIX_MAX);
+	text = kmalloc(LOG_LINE_MAX + PREFIX_MAX, GFP_KERNEL);
+	if (!text)
+		return -ENOMEM;
 
 	logbuf_lock_irq();
 	if (buf) {
@@ -1485,6 +1435,7 @@ static int syslog_print_all(char __user *buf, int size, bool clear)
 	}
 	logbuf_unlock_irq();
 
+	kfree(text);
 	return len;
 }
 
@@ -1742,6 +1693,12 @@ static int console_trylock_spinning(void)
 	 */
 	mutex_acquire(&console_lock_dep_map, 0, 1, _THIS_IP_);
 
+	/*
+	 * Update @console_may_schedule for trylock because the previous
+	 * owner may have been schedulable.
+	 */
+	console_may_schedule = 0;
+
 	return 1;
 }
 
@@ -1761,15 +1718,6 @@ static void call_console_drivers(const char *ext_text, size_t ext_len,
 		return;
 
 	for_each_console(con) {
-#ifdef OPLUS_FEATURE_POWERINFO_FTM
-//Nanwei.Deng@BSP.CHG.Basic 2018/05/01  Add for debug console reg issue 969323*/
-		if ((con->flags & CON_CONSDEV) &&
-				(printk_disable_uart ||
-				get_boot_mode() == MSM_BOOT_MODE__FACTORY ||
-				get_boot_mode() == MSM_BOOT_MODE__RF ||
-				get_boot_mode() == MSM_BOOT_MODE__WLAN))
-			continue;
-#endif /*VENDOR_EDIT*/
 		if (exclusive_console && con != exclusive_console)
 			continue;
 		if (!(con->flags & CON_ENABLED))
@@ -1934,10 +1882,6 @@ int vprintk_store(int facility, int level,
 			text += 2;
 		}
 	}
-
-#ifdef CONFIG_EARLY_PRINTK_DIRECT
-	printascii(text);
-#endif
 
 	if (level == LOGLEVEL_DEFAULT)
 		level = default_message_loglevel;
@@ -2256,8 +2200,6 @@ void resume_console(void)
 	console_unlock();
 }
 
-#ifdef CONFIG_CONSOLE_FLUSH_ON_HOTPLUG
-
 /**
  * console_cpu_notify - print deferred console messages after CPU hotplug
  * @cpu: unused
@@ -2276,8 +2218,6 @@ static int console_cpu_notify(unsigned int cpu)
 	}
 	return 0;
 }
-
-#endif
 
 /**
  * console_lock - lock the console system for exclusive use.
@@ -2325,6 +2265,7 @@ int is_console_locked(void)
 {
 	return console_locked;
 }
+EXPORT_SYMBOL(is_console_locked);
 
 /*
  * Check if we have any console that is capable of printing while cpu is
@@ -2894,7 +2835,7 @@ void __init console_init(void)
 static int __init printk_late_init(void)
 {
 	struct console *con;
-	int ret = 0;
+	int ret;
 
 	for_each_console(con) {
 		if (!(con->flags & CON_BOOT))
@@ -2916,15 +2857,13 @@ static int __init printk_late_init(void)
 			unregister_console(con);
 		}
 	}
-#ifdef CONFIG_CONSOLE_FLUSH_ON_HOTPLUG
 	ret = cpuhp_setup_state_nocalls(CPUHP_PRINTK_DEAD, "printk:dead", NULL,
 					console_cpu_notify);
 	WARN_ON(ret < 0);
 	ret = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN, "printk:online",
 					console_cpu_notify, NULL);
 	WARN_ON(ret < 0);
-#endif
-	return ret;
+	return 0;
 }
 late_initcall(printk_late_init);
 
@@ -3306,57 +3245,6 @@ out:
 	return ret;
 }
 EXPORT_SYMBOL_GPL(kmsg_dump_get_buffer);
-
-#ifdef CONFIG_OPLUS_FEATURE_UBOOT_LOG
-//BSP.kernel.stability, 2020/03/06, Add for get kernel boot log
-#include <soc/oplus/system/uboot_utils.h>
-bool back_kmsg_dump_get_buffer(struct kmsg_dumper *dumper, bool syslog,
-			  char *buf, size_t size, size_t *len)
-{
-	unsigned long flags;
-	u64 seq;
-	u32 idx;
-	size_t l = 0;
-	bool ret = false;
-
-	logbuf_lock_irqsave(flags);
-	if (dumper->cur_seq < log_first_seq) {
-		l += scnprintf(buf + l,	size - l, "Lost some logs: cur_seq:%lld, log_first_seq:%lld\n", dumper->cur_seq, log_first_seq);
-		//messages are gone, move to first available one
-		dumper->cur_seq = log_first_seq;
-		dumper->cur_idx = log_first_idx;
-	}
-
-	// last entry
-	if (dumper->cur_seq >= dumper->next_seq) {
-		logbuf_unlock_irqrestore(flags);
-		goto out;
-	}
-
-
-	// record log form cur_seq until the buf is full
-	seq = dumper->cur_seq;
-	idx = dumper->cur_idx;
-	while (l + LOG_LINE_MAX + PREFIX_MAX < size && seq < dumper->next_seq) {
-		struct printk_log *msg = log_from_idx(idx);
-
-		l += msg_print_text(msg, syslog, buf + l, size - l);
-		idx = log_next(idx);
-		seq++;
-	}
-	dumper->cur_seq = seq;
-	dumper->cur_idx = idx;
-
-	ret = true;
-	logbuf_unlock_irqrestore(flags);
-out:
-	if (len)
-		*len = l;
-	return ret;
-}
-EXPORT_SYMBOL(back_kmsg_dump_get_buffer);
-#endif
-
 
 /**
  * kmsg_dump_rewind_nolock - reset the interator (unlocked version)

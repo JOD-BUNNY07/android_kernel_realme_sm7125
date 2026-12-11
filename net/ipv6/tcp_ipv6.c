@@ -69,20 +69,6 @@
 #include <crypto/hash.h>
 #include <linux/scatterlist.h>
 
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-/*
-*Ruansong@PSW.NW.DATA.214200, 2020/06/01.
-*Add for classify glink wakeup services.
-*/
-#include <net/oplus_nwpower.h>
-extern atomic_t oplus_tcp_is_input;
-extern atomic_t ipa_wakeup_hook_boot;
-extern atomic_t custom_rule_penetrate_bpf_boot;
-extern struct work_struct oplus_tcp_input_hook_work;
-extern struct oplus_tcp_hook_struct oplus_tcp_input_hook;
-extern struct timespec oplus_tcp_last_transmission_stamp;
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
-
 static void	tcp_v6_send_reset(const struct sock *sk, struct sk_buff *skb);
 static void	tcp_v6_reqsk_send_ack(const struct sock *sk, struct sk_buff *skb,
 				      struct request_sock *req);
@@ -227,7 +213,8 @@ static int tcp_v6_connect(struct sock *sk, struct sockaddr *uaddr,
 		sin.sin_port = usin->sin6_port;
 		sin.sin_addr.s_addr = usin->sin6_addr.s6_addr32[3];
 
-		icsk->icsk_af_ops = &ipv6_mapped;
+		/* Paired with READ_ONCE() in tcp_(get|set)sockopt() */
+		WRITE_ONCE(icsk->icsk_af_ops, &ipv6_mapped);
 		sk->sk_backlog_rcv = tcp_v4_do_rcv;
 #ifdef CONFIG_TCP_MD5SIG
 		tp->af_specific = &tcp_sock_ipv6_mapped_specific;
@@ -237,7 +224,8 @@ static int tcp_v6_connect(struct sock *sk, struct sockaddr *uaddr,
 
 		if (err) {
 			icsk->icsk_ext_hdr_len = exthdrlen;
-			icsk->icsk_af_ops = &ipv6_specific;
+			/* Paired with READ_ONCE() in tcp_(get|set)sockopt() */
+			WRITE_ONCE(icsk->icsk_af_ops, &ipv6_specific);
 			sk->sk_backlog_rcv = tcp_v6_do_rcv;
 #ifdef CONFIG_TCP_MD5SIG
 			tp->af_specific = &tcp_sock_ipv6_specific;
@@ -1165,7 +1153,6 @@ static struct sock *tcp_v6_syn_recv_sock(const struct sock *sk, struct sk_buff *
 	 */
 
 	newsk->sk_gso_type = SKB_GSO_TCPV6;
-	ip6_dst_store(newsk, dst, NULL, NULL);
 	inet6_sk_rx_dst_set(newsk, skb);
 
 	newtcp6sk = (struct tcp6_sock *)newsk;
@@ -1176,6 +1163,8 @@ static struct sock *tcp_v6_syn_recv_sock(const struct sock *sk, struct sk_buff *
 	newnp = inet6_sk(newsk);
 
 	memcpy(newnp, np, sizeof(struct ipv6_pinfo));
+
+	ip6_dst_store(newsk, dst, NULL, NULL);
 
 	newsk->sk_v6_daddr = ireq->ir_v6_rmt_addr;
 	newnp->saddr = ireq->ir_v6_loc_addr;
@@ -1457,29 +1446,6 @@ static int tcp_v6_rcv(struct sk_buff *skb)
 	int ret;
 	struct net *net = dev_net(skb->dev);
 
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-	/*
-	*Ruansong@PSW.NW.DATA.214200, 2020/06/01.
-	*Add for classify glink wakeup services.
-	*/
-	struct timespec now_ts;
-	struct ipv6hdr *tmp_iph;
-	bool sch_work = false;
-
-	if (atomic_read(&ipa_wakeup_hook_boot) == 1) {
-		if (atomic_read(&oplus_tcp_is_input) == 0) {
-			now_ts = current_kernel_time();
-			tmp_iph = ipv6_hdr(skb);
-			if (((now_ts.tv_sec * 1000 + now_ts.tv_nsec / 1000000) - (oplus_tcp_last_transmission_stamp.tv_sec * 1000 + oplus_tcp_last_transmission_stamp.tv_nsec / 1000000)) > OPLUS_TRANSMISSION_INTERVAL) {
-				atomic_set(&oplus_tcp_is_input, 2);
-				oplus_tcp_input_hook.ipv6_addr1 = (u64)ntohl(tmp_iph->saddr.s6_addr32[0]) << 32 | ntohl(tmp_iph->saddr.s6_addr32[1]);
-				oplus_tcp_input_hook.ipv6_addr2 = (u64)ntohl(tmp_iph->saddr.s6_addr32[2]) << 32 | ntohl(tmp_iph->saddr.s6_addr32[3]);
-				oplus_tcp_input_hook.is_ipv6 = true;
-			}
-		}
-		oplus_tcp_last_transmission_stamp = current_kernel_time();
-	}
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
 	if (skb->pkt_type != PACKET_HOST)
 		goto discard_it;
 
@@ -1510,25 +1476,6 @@ lookup:
 				&refcounted);
 	if (!sk)
 		goto no_tcp_socket;
-
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-	/*
-	*Ruansong@PSW.NW.DATA.214300, 200/06/01.
-	*Add for classify glink wakeup services.
-	*/
-	if (atomic_read(&ipa_wakeup_hook_boot) == 1) {
-		if (atomic_read(&oplus_tcp_is_input) == 2 && !sch_work) {
-			if (sk->sk_state != TCP_TIME_WAIT) {
-				oplus_tcp_input_hook.uid = from_kuid_munged(&init_user_ns, sk->sk_uid);
-				oplus_tcp_input_hook.pid = sk->sk_oplus_pid;
-			}
-			schedule_work(&oplus_tcp_input_hook_work);
-			sch_work = true;
-		}
-		sk->oplus_last_rcv_stamp[0]= sk->oplus_last_rcv_stamp[1];
-		sk->oplus_last_rcv_stamp[1] = oplus_tcp_last_transmission_stamp.tv_sec * 1000 + oplus_tcp_last_transmission_stamp.tv_nsec / 1000000;
-	}
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
 
 process:
 	if (sk->sk_state == TCP_TIME_WAIT)
@@ -1602,7 +1549,6 @@ process:
 
 	sk_incoming_cpu_update(sk);
 
-	sk_defer_free_flush(sk);
 	bh_lock_sock_nested(sk);
 	tcp_segs_in(tcp_sk(sk), skb);
 	ret = 0;
@@ -1634,16 +1580,6 @@ bad_packet:
 	}
 
 discard_it:
-#ifdef OPLUS_FEATURE_MODEM_DATA_NWPOWER
-	/*
-	*Ruansong@PSW.NW.DATA.214400, 2020/06/01.
-	*Add for classify glink wakeup services.
-	*/
-	if (atomic_read(&ipa_wakeup_hook_boot) == 1 && atomic_read(&oplus_tcp_is_input) == 2 && !sch_work) {
-		schedule_work(&oplus_tcp_input_hook_work);
-		sch_work = true;
-	}
-#endif /* OPLUS_FEATURE_MODEM_DATA_NWPOWER */
 	kfree_skb(skb);
 	return 0;
 
@@ -1867,7 +1803,6 @@ static void get_tcp6_sock(struct seq_file *seq, struct sock *sp, int i)
 	const struct fastopen_queue *fastopenq = &icsk->icsk_accept_queue.fastopenq;
 	int rx_queue;
 	int state;
-	__u8 state_seq = sp->sk_state;
 
 	dest  = &sp->sk_v6_daddr;
 	src   = &sp->sk_v6_rcv_saddr;
@@ -1899,9 +1834,6 @@ static void get_tcp6_sock(struct seq_file *seq, struct sock *sp, int i)
 		 */
 		rx_queue = max_t(int, tp->rcv_nxt - tp->copied_seq, 0);
 
-	if (inet->transparent)
-		state_seq |= 0x80;
-
 	seq_printf(seq,
 		   "%4d: %08X%08X%08X%08X:%04X %08X%08X%08X%08X:%04X "
 		   "%02X %08X:%08X %02X:%08lX %08X %5u %8d %lu %d %pK %lu %lu %u %u %d\n",
@@ -1910,7 +1842,7 @@ static void get_tcp6_sock(struct seq_file *seq, struct sock *sp, int i)
 		   src->s6_addr32[2], src->s6_addr32[3], srcp,
 		   dest->s6_addr32[0], dest->s6_addr32[1],
 		   dest->s6_addr32[2], dest->s6_addr32[3], destp,
-		   state_seq,
+		   state,
 		   tp->write_seq - tp->snd_una,
 		   rx_queue,
 		   timer_active,
@@ -1922,7 +1854,7 @@ static void get_tcp6_sock(struct seq_file *seq, struct sock *sp, int i)
 		   refcount_read(&sp->sk_refcnt), sp,
 		   jiffies_to_clock_t(icsk->icsk_rto),
 		   jiffies_to_clock_t(icsk->icsk_ack.ato),
-		   (icsk->icsk_ack.quick << 1) | inet_csk_in_pingpong_mode(sp),
+		   (icsk->icsk_ack.quick << 1) | icsk->icsk_ack.pingpong,
 		   tp->snd_cwnd,
 		   state == TCP_LISTEN ?
 			fastopenq->max_qlen :

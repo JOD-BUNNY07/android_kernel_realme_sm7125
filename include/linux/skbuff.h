@@ -39,13 +39,7 @@
 #include <linux/splice.h>
 #include <linux/in6.h>
 #include <linux/if_packet.h>
-#include <linux/llist.h>
 #include <net/flow.h>
-#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-#include <linux/imq.h>
-#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
 
 /* The interface for checksum offload between the stack and networking drivers
  * is as follows...
@@ -576,8 +570,6 @@ enum {
 	SKB_GSO_ESP = 1 << 15,
 
 	SKB_GSO_UDP = 1 << 16,
-
-	SKB_GSO_UDP_L4 = 1 << 17,
 };
 
 #if BITS_PER_LONG > 32
@@ -681,13 +673,9 @@ struct sk_buff {
 		};
 		struct rb_node		rbnode; /* used in netem, ip4 defrag, and tcp stack */
 		struct list_head	list;
-	        struct llist_node	ll_node;
 	};
 
-	union {
-		struct sock		*sk;
-		int			ip_defrag_offset;
-	};
+	struct sock		*sk;
 
 	union {
 		ktime_t		tstamp;
@@ -700,10 +688,6 @@ struct sk_buff {
 	 * first. This is owned by whoever has the skb queued ATM.
 	 */
 	char			cb[48] __aligned(8);
-	#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-	//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-	void			*cb_next;
-	#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
 
 	unsigned long		_skb_refdst;
 	void			(*destructor)(struct sk_buff *skb);
@@ -713,11 +697,6 @@ struct sk_buff {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	unsigned long		 _nfct;
 #endif
-	#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-	//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-	struct nf_queue_entry   *nf_queue_entry;
-	#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	struct nf_bridge_info	*nf_bridge;
 #endif
@@ -790,20 +769,10 @@ struct sk_buff {
 	__u8			ipvs_property:1;
 
 	__u8			inner_protocol_type:1;
-	__u8			fast_forwarded:1;
 	__u8			remcsum_offload:1;
-
-	 /*4 or 6 bit hole */
-
 #ifdef CONFIG_NET_SWITCHDEV
 	__u8			offload_fwd_mark:1;
 #endif
-
-	#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-	//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-	__u8			imq_flags:IMQ_F_BITS;
-	#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
 #ifdef CONFIG_NET_CLS_ACT
 	__u8			tc_skip_classify:1;
 	__u8			tc_at_ingress:1;
@@ -992,13 +961,6 @@ void skb_tx_error(struct sk_buff *skb);
 void consume_skb(struct sk_buff *skb);
 void __consume_stateless_skb(struct sk_buff *skb);
 void  __kfree_skb(struct sk_buff *skb);
-
-#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-int skb_save_cb(struct sk_buff *skb);
-int skb_restore_cb(struct sk_buff *skb);
-#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
 extern struct kmem_cache *skbuff_head_cache;
 
 void kfree_skb_partial(struct sk_buff *skb, bool head_stolen);
@@ -1015,42 +977,11 @@ static inline struct sk_buff *alloc_skb(unsigned int size,
 	return __alloc_skb(size, priority, 0, NUMA_NO_NODE);
 }
 
-struct sk_buff *alloc_skb_frags(struct sk_buff *skb,
-				unsigned long data_len,
-				int max_page_order,
-				int *errcode,
-				gfp_t gfp_mask);
-
-/**
- * alloc_skb_with_frags - allocate skb with page frags
- *
- * @header_len: size of linear part
- * @data_len: needed length in frags
- * @max_page_order: max page order desired.
- * @errcode: pointer to error code if any
- * @gfp_mask: allocation mask
- *
- * This can be used to allocate a paged skb, given a maximal order for frags.
- */
-static inline struct sk_buff *alloc_skb_with_frags(unsigned long header_len,
-						   unsigned long data_len,
-						   int max_page_order,
-						   int *errcode,
-						   gfp_t gfp_mask)
-{
-	struct sk_buff *skb;
-
-	skb = alloc_skb(header_len, gfp_mask);
-	if (unlikely(!skb)) {
-		*errcode = -ENOBUFS;
-		return NULL;
-	}
-
-	if (!data_len)
-		return skb;
-	return alloc_skb_frags(skb, data_len, max_page_order, errcode, gfp_mask);
-}
-
+struct sk_buff *alloc_skb_with_frags(unsigned long header_len,
+				     unsigned long data_len,
+				     int max_page_order,
+				     int *errcode,
+				     gfp_t gfp_mask);
 
 /* Layout of fast clones : [skb1][skb2][fclone_ref] */
 struct sk_buff_fclones {
@@ -1342,7 +1273,7 @@ static inline struct skb_shared_hwtstamps *skb_hwtstamps(struct sk_buff *skb)
 
 static inline struct ubuf_info *skb_zcopy(struct sk_buff *skb)
 {
-	bool is_zcopy = skb_shinfo(skb)->tx_flags & SKBTX_DEV_ZEROCOPY;
+	bool is_zcopy = skb && skb_shinfo(skb)->tx_flags & SKBTX_DEV_ZEROCOPY;
 
 	return is_zcopy ? skb_uarg(skb) : NULL;
 }
@@ -3952,13 +3883,6 @@ static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
 	dst->_nfct = src->_nfct;
 	nf_conntrack_get(skb_nfct(src));
 #endif
-
-	#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-	//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-	dst->imq_flags = src->imq_flags;
-	dst->nf_queue_entry = src->nf_queue_entry;
-	#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	dst->nf_bridge  = src->nf_bridge;
 	nf_bridge_get(src->nf_bridge);
@@ -4138,11 +4062,33 @@ static inline bool skb_is_gso_v6(const struct sk_buff *skb)
 	return skb_shinfo(skb)->gso_type & SKB_GSO_TCPV6;
 }
 
+/* Note: Should be called only if skb_is_gso(skb) is true */
+static inline bool skb_is_gso_sctp(const struct sk_buff *skb)
+{
+	return skb_shinfo(skb)->gso_type & SKB_GSO_SCTP;
+}
+
 static inline void skb_gso_reset(struct sk_buff *skb)
 {
 	skb_shinfo(skb)->gso_size = 0;
 	skb_shinfo(skb)->gso_segs = 0;
 	skb_shinfo(skb)->gso_type = 0;
+}
+
+static inline void skb_increase_gso_size(struct skb_shared_info *shinfo,
+					 u16 increment)
+{
+	if (WARN_ON_ONCE(shinfo->gso_size == GSO_BY_FRAGS))
+		return;
+	shinfo->gso_size += increment;
+}
+
+static inline void skb_decrease_gso_size(struct skb_shared_info *shinfo,
+					 u16 decrement)
+{
+	if (WARN_ON_ONCE(shinfo->gso_size == GSO_BY_FRAGS))
+		return;
+	shinfo->gso_size -= decrement;
 }
 
 void __skb_warn_lro_forwarding(const struct sk_buff *skb);
@@ -4259,12 +4205,6 @@ static inline __wsum lco_csum(struct sk_buff *skb)
 	 * adjustment filled in by caller) and return result.
 	 */
 	return csum_partial(l4_hdr, csum_start - l4_hdr, partial);
-}
-
-
-static inline bool skb_csum_is_sctp(struct sk_buff *skb)
-{
-	return skb->csum_not_inet;
 }
 
 #endif	/* __KERNEL__ */

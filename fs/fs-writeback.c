@@ -29,9 +29,6 @@
 #include <linux/device.h>
 #include <linux/memcontrol.h>
 #include "internal.h"
-#if defined(OPLUS_FEATURE_IOMONITOR) && defined(CONFIG_IOMONITOR)
-#include <linux/iomonitor/iomonitor.h>
-#endif /*OPLUS_FEATURE_IOMONITOR*/
 
 /*
  * 4MB minimal write chunk size
@@ -1417,14 +1414,6 @@ __writeback_single_inode(struct inode *inode, struct writeback_control *wbc)
 	 */
 	spin_lock(&inode->i_lock);
 	dirty = inode->i_state & I_DIRTY;
-	if ((inode->i_state & I_DIRTY_TIME) &&
-	    ((dirty & (I_DIRTY_SYNC | I_DIRTY_DATASYNC)) ||
-	     wbc->sync_mode == WB_SYNC_ALL || wbc->for_sync ||
-	     time_after(jiffies, inode->dirtied_time_when +
-			dirtytime_expire_interval * HZ))) {
-		dirty |= I_DIRTY_TIME;
-		trace_writeback_lazytime(inode);
-	}
 	inode->i_state &= ~dirty;
 
 	/*
@@ -2009,9 +1998,7 @@ void wb_workfn(struct work_struct *work)
 						    WB_REASON_FORKER_THREAD);
 		trace_writeback_pages_written(pages_written);
 	}
-#if defined(OPLUS_FEATURE_IOMONITOR) && defined(CONFIG_IOMONITOR)
-	iomonitor_update_fs_stats(FS_DIRTY_PAGES, pages_written);
-#endif /*OPLUS_FEATURE_IOMONITOR*/
+
 	if (!list_empty(&wb->work_list))
 		wb_wakeup(wb);
 	else if (wb_has_dirty_io(wb) && dirty_writeback_interval)
@@ -2191,7 +2178,7 @@ void __mark_inode_dirty(struct inode *inode, int flags)
 			if (inode_unhashed(inode))
 				goto out_unlock_inode;
 		}
-		if (inode->i_state & (I_WILL_FREE | I_FREEING))
+		if (inode->i_state & I_FREEING)
 			goto out_unlock_inode;
 
 		/*
@@ -2220,12 +2207,6 @@ void __mark_inode_dirty(struct inode *inode, int flags)
 
 			wakeup_bdi = inode_io_list_move_locked(inode, wb,
 							       dirty_list);
-
-			if (inode->i_state & (I_WILL_FREE | I_FREEING)) {
-				inode_io_list_del_locked(inode, wb);
-				spin_unlock(&wb->list_lock);
-				return;
-			}
 
 			spin_unlock(&wb->list_lock);
 			trace_writeback_dirty_inode_enqueue(inode);

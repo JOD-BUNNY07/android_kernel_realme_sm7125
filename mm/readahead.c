@@ -81,7 +81,7 @@ static void read_cache_pages_invalidate_pages(struct address_space *mapping,
  * Hides the details of the LRU cache etc from the filesystems.
  */
 int read_cache_pages(struct address_space *mapping, struct list_head *pages,
-			int (*filler)(struct file *, struct page *), void *data)
+			int (*filler)(void *, struct page *), void *data)
 {
 	struct page *page;
 	int ret = 0;
@@ -159,13 +159,6 @@ int __do_page_cache_readahead(struct address_space *mapping, struct file *filp,
 	int ret = 0;
 	loff_t isize = i_size_read(inode);
 	gfp_t gfp_mask = readahead_gfp_mask(mapping);
-
-	/*
-	 * Do not perform a readahead if the requested size is less
-	 * than the minimum readahead value specified.
-	 */
-	if (nr_to_read < (VM_MIN_READAHEAD * 1024) / PAGE_SIZE)
-		goto out;
 
 	if (isize == 0)
 		goto out;

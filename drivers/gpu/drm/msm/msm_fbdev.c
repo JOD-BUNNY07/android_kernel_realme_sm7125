@@ -60,7 +60,7 @@ static int msm_fbdev_mmap(struct fb_info *info, struct vm_area_struct *vma)
 
 	ret = drm_gem_mmap_obj(bo, bo->size, vma);
 	if (ret) {
-		pr_debug("%s:drm_gem_mmap_obj fail\n", __func__);
+		pr_err("%s:drm_gem_mmap_obj fail\n", __func__);
 		return ret;
 	}
 
@@ -117,7 +117,7 @@ static int msm_fbdev_create(struct drm_fb_helper *helper,
 		goto fail_unlock;
 	}
 
-	DBG("fbi=%pK, dev=%pK", fbi, dev);
+	DBG("fbi=%p, dev=%p", fbi, dev);
 
 	fbdev->fb = fb;
 	helper->fb = fb;
@@ -141,7 +141,7 @@ static int msm_fbdev_create(struct drm_fb_helper *helper,
 	fbi->fix.smem_start = paddr;
 	fbi->fix.smem_len = bo->size;
 
-	DBG("par=%pK, %dx%d", fbi->par, fbi->var.xres, fbi->var.yres);
+	DBG("par=%p, %dx%d", fbi->par, fbi->var.xres, fbi->var.yres);
 	DBG("allocated %dx%d fb", fbdev->fb->width, fbdev->fb->height);
 
 	mutex_unlock(&dev->struct_mutex);

@@ -16,135 +16,6 @@
 #include <linux/xattr.h>
 #include <linux/posix_acl.h>
 
-#ifdef CONFIG_OPLUS_FEATURE_ACM
-//Yuwei.Guan@BSP.Kernel.FS,2020/07/08, Add for acm
-#include <linux/acm_fs.h>
-#define ACM_PHOTO 1
-#define ACM_VIDEO 2
-#define ACM_NOMEDIA 3
-#define ACM_NOMEDIA_NAME ".nomedia"
-
-#define MIN_FNAME_LEN 2
-static int is_media_extension(const unsigned char *s, const char *sub)
-{
-	size_t slen = strlen((const char *)s);
-	size_t sublen = strlen(sub);
-
-	if (slen < sublen + MIN_FNAME_LEN)
-		return 0;
-
-	if (s[slen - sublen - 1] != '.')
-		return 0;
-
-	if (!strncasecmp((const char *)s + slen - sublen, sub, sublen))
-		return 1;
-	return 0;
-}
-
-static int is_photo_file(struct dentry *dentry)
-{
-	static const char *const ext[] = {
-		"jpg", "jpe", "jpeg", "gif", "png", "bmp", "wbmp",
-		"webp", "dng", "cr2", "nef", "nrw", "arw", "rw2",
-		"orf", "raf", "pef", "srw", "heic", "heif", NULL
-	};
-	int i;
-
-	for (i = 0; ext[i]; i++) {
-		if (is_media_extension(dentry->d_name.name, ext[i]))
-			return ACM_PHOTO;
-	}
-
-	return 0;
-}
-
-static int is_video_file(struct dentry *dentry)
-{
-	static const char *const ext[] = {
-		"mpeg", "mpg", "mp4", "m4v", "mov", "3gp", "3gpp", "3g2",
-		"3gpp2", "mkv", "webm", "ts", "avi", "f4v", "flv", "m2ts",
-		"divx", "wmv", "asf", NULL
-	};
-	int i;
-
-	for (i = 0; ext[i]; i++) {
-		if (is_media_extension(dentry->d_name.name, ext[i]))
-			return ACM_VIDEO;
-	}
-
-	return 0;
-}
-
-static int is_nomedia_file(struct dentry *dentry)
-{
-	if (strcmp(dentry->d_name.name, ACM_NOMEDIA_NAME) == 0)
-		return ACM_NOMEDIA;
-	else
-		return 0;
-}
-
-static int get_monitor_file_type(struct dentry *dentry)
-{
-	int file_type = 0;
-
-	if ((file_type = is_photo_file(dentry)) != 0)
-		return file_type;
-
-	file_type = is_video_file(dentry);
-
-	return file_type;
-}
-
-static int should_monitor_file(struct dentry *dentry, int operation)
-{
-	int file_type = 0;
-
-	if (operation == FUSE_UNLINK) {
-		if (acm_opstat(ACM_FLAG_LOGGING | ACM_FLAG_DEL))
-			file_type = get_monitor_file_type(dentry);
-	} else if (operation == FUSE_RENAME || operation == FUSE_RENAME2) {
-		if (acm_opstat(ACM_FLAG_LOGGING))
-			file_type = get_monitor_file_type(dentry);
-	} else if (operation == FUSE_CREATE || operation == FUSE_MKNOD) {
-		if (acm_opstat(ACM_FLAG_LOGGING | ACM_FLAG_CRT))
-			file_type = is_nomedia_file(dentry);
-	}
-
-	return file_type;
-}
-
-static int monitor_acm(struct dentry *dentry, int op)
-{
-	struct inode *inode = d_inode(dentry);
-	int file_type = 0x0f;
-	int err = 0;
-
-	if (!acm_opstat(ACM_FLAG_LOGGING | ACM_FLAG_DEL | ACM_FLAG_CRT))
-		goto monitor_ret;
-
-	if (S_ISREG(inode->i_mode)) {
-		file_type = should_monitor_file(dentry, op);
-		if (file_type == 0) {
-			goto monitor_ret;
-		}
-	} else if (S_ISDIR(inode->i_mode)) {
-		if (!(acm_opstat(ACM_FLAG_DEL))) {
-			goto monitor_ret;
-		}
-	} else {
-		goto monitor_ret;
-	}
-
-	printk("ACM: %s %s op=%d file_type=%d\n", __func__, dentry->d_name.name,
-		op, file_type);
-
-	err = acm_search(dentry, file_type, op);
-
-monitor_ret:
-	return err;
-}
-#endif
-
 static bool fuse_use_readdirplus(struct inode *dir, struct dir_context *ctx)
 {
 	struct fuse_conn *fc = get_fuse_conn(dir);
@@ -410,49 +281,10 @@ static void fuse_dentry_release(struct dentry *dentry)
 	kfree_rcu(fd, rcu);
 }
 
-/*
- * Get the canonical path. Since we must translate to a path, this must be done
- * in the context of the userspace daemon, however, the userspace daemon cannot
- * look up paths on its own. Instead, we handle the lookup as a special case
- * inside of the write request.
- */
-static void fuse_dentry_canonical_path(const struct path *path,
-				       struct path *canonical_path)
-{
-	struct inode *inode = d_inode(path->dentry);
-	struct fuse_conn *fc = get_fuse_conn(inode);
-	FUSE_ARGS(args);
-	char *path_name;
-	int err;
-
-	path_name = (char *)__get_free_page(GFP_KERNEL);
-	if (!path_name)
-		goto default_path;
-
-	args.in.h.opcode = FUSE_CANONICAL_PATH;
-	args.in.h.nodeid = get_node_id(inode);
-	args.in.numargs = 0;
-	args.out.numargs = 1;
-	args.out.args[0].size = PATH_MAX;
-	args.out.args[0].value = path_name;
-	args.out.argvar = 1;
-	args.out.canonical_path = canonical_path;
-
-	err = fuse_simple_request(fc, &args);
-	free_page((unsigned long)path_name);
-	if (err > 0)
-		return;
-default_path:
-	canonical_path->dentry = path->dentry;
-	canonical_path->mnt = path->mnt;
-	path_get(canonical_path);
-}
-
 const struct dentry_operations fuse_dentry_operations = {
 	.d_revalidate	= fuse_dentry_revalidate,
 	.d_init		= fuse_dentry_init,
 	.d_release	= fuse_dentry_release,
-	.d_canonical_path = fuse_dentry_canonical_path,
 };
 
 const struct dentry_operations fuse_root_dentry_operations = {
@@ -607,13 +439,6 @@ static int fuse_create_open(struct inode *dir, struct dentry *entry,
 		mode &= ~current_umask();
 
 	flags &= ~O_NOCTTY;
-
-#ifdef VENDOR_EDIT
-//shubin@BSP.Kernel.FS 2020/08/20 improving fuse storage performance
-	if (fc->writeback_cache)
-		flags &= ~O_APPEND;
-#endif /* VENDOR_EDIT */
-
 	memset(&inarg, 0, sizeof(inarg));
 	memset(&outentry, 0, sizeof(outentry));
 	inarg.flags = flags;
@@ -631,10 +456,6 @@ static int fuse_create_open(struct inode *dir, struct dentry *entry,
 	args.out.args[0].value = &outentry;
 	args.out.args[1].size = sizeof(outopen);
 	args.out.args[1].value = &outopen;
-#ifdef VENDOR_EDIT
-//shubin@BSP.Kernel.FS 2020/08/20 improving fuse storage performance
-	args.private_lower_rw_file = NULL;
-#endif /* VENDOR_EDIT */
 	err = fuse_simple_request(fc, &args);
 	if (err)
 		goto out_free_ff;
@@ -647,11 +468,6 @@ static int fuse_create_open(struct inode *dir, struct dentry *entry,
 	ff->fh = outopen.fh;
 	ff->nodeid = outentry.nodeid;
 	ff->open_flags = outopen.open_flags;
-#ifdef VENDOR_EDIT
-//shubin@BSP.Kernel.FS 2020/08/20 improving fuse storage performance
-	if (args.private_lower_rw_file != NULL)
-		ff->rw_lower_file = args.private_lower_rw_file;
-#endif /* VENDOR_EDIT */
 	inode = fuse_iget(dir->i_sb, outentry.nodeid, outentry.generation,
 			  &outentry.attr, entry_attr_timeout(&outentry), 0);
 	if (!inode) {
@@ -672,10 +488,6 @@ static int fuse_create_open(struct inode *dir, struct dentry *entry,
 		file->private_data = ff;
 		fuse_finish_open(inode, file);
 	}
-#ifdef CONFIG_OPLUS_FEATURE_ACM
-//Yuwei.Guan@BSP.Kernel.FS,2020/07/08, Add for acm
-	monitor_acm(entry, args.in.h.opcode);
-#endif
 	return err;
 
 out_free_ff:
@@ -782,11 +594,6 @@ static int create_new_entry(struct fuse_conn *fc, struct fuse_args *args,
 
 	fuse_change_entry_timeout(entry, &outarg);
 	fuse_invalidate_attr(dir);
-#ifdef CONFIG_OPLUS_FEATURE_ACM
-//Yuwei.Guan@BSP.Kernel.FS,2020/07/08, Add for acm
-	if (args->in.h.opcode == FUSE_MKNOD)
-		monitor_acm(entry, args->in.h.opcode);
-#endif
 	return 0;
 
  out_put_forget_req:
@@ -882,14 +689,6 @@ static int fuse_unlink(struct inode *dir, struct dentry *entry)
 	args.in.numargs = 1;
 	args.in.args[0].size = entry->d_name.len + 1;
 	args.in.args[0].value = entry->d_name.name;
-#ifdef CONFIG_OPLUS_FEATURE_ACM
-//Yuwei.Guan@BSP.Kernel.FS,2020/07/08, Add for acm
-	err = monitor_acm(entry, args.in.h.opcode);
-	if (err) {
-		err = ACM_DELETE_ERR;
-		return err;
-	}
-#endif
 	err = fuse_simple_request(fc, &args);
 	if (!err) {
 		struct inode *inode = d_inode(entry);
@@ -929,14 +728,6 @@ static int fuse_rmdir(struct inode *dir, struct dentry *entry)
 	args.in.numargs = 1;
 	args.in.args[0].size = entry->d_name.len + 1;
 	args.in.args[0].value = entry->d_name.name;
-#ifdef CONFIG_OPLUS_FEATURE_ACM
-//Yuwei.Guan@BSP.Kernel.FS,2020/07/08, Add for acm
-	err = monitor_acm(entry, args.in.h.opcode);
-	if (err) {
-		err = ACM_DELETE_ERR;
-		return err;
-	}
-#endif
 	err = fuse_simple_request(fc, &args);
 	if (!err) {
 		clear_nlink(d_inode(entry));
@@ -999,10 +790,7 @@ static int fuse_rename_common(struct inode *olddir, struct dentry *oldent,
 		if (d_really_is_positive(newent))
 			fuse_invalidate_entry(newent);
 	}
-#ifdef CONFIG_OPLUS_FEATURE_ACM
-//Yuwei.Guan@BSP.Kernel.FS,2020/07/08, Add for acm
-	monitor_acm(oldent, args.in.h.opcode);
-#endif
+
 	return err;
 }
 
@@ -1035,6 +823,7 @@ static int fuse_rename2(struct inode *olddir, struct dentry *oldent,
 					 FUSE_RENAME,
 					 sizeof(struct fuse_rename_in));
 	}
+
 	return err;
 }
 
@@ -1510,8 +1299,16 @@ retry:
 			dput(dentry);
 			dentry = alias;
 		}
-		if (IS_ERR(dentry))
+		if (IS_ERR(dentry)) {
+			if (!IS_ERR(inode)) {
+				struct fuse_inode *fi = get_fuse_inode(inode);
+
+				spin_lock(&fc->lock);
+				fi->nlookup--;
+				spin_unlock(&fc->lock);
+			}
 			return PTR_ERR(dentry);
+		}
 	}
 	if (fc->readdirplus_auto)
 		set_bit(FUSE_I_INIT_RDPLUS, &get_fuse_inode(inode)->state);

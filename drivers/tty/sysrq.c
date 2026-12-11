@@ -58,11 +58,10 @@
 static int __read_mostly sysrq_enabled = CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE;
 static bool __read_mostly sysrq_always_enabled;
 
-bool sysrq_on(void)
+static bool sysrq_on(void)
 {
 	return sysrq_enabled || sysrq_always_enabled;
 }
-EXPORT_SYMBOL(sysrq_on);
 
 /*
  * A value of 1 means 'all', other nonzero values are an op mask:
@@ -135,10 +134,17 @@ static struct sysrq_key_op sysrq_unraw_op = {
 
 static void sysrq_handle_crash(int key)
 {
-	/* release the RCU read lock before crashing */
-	rcu_read_unlock();
+	char *killer = NULL;
 
-	panic("sysrq triggered crash\n");
+	/* we need to release the RCU read lock here,
+	 * otherwise we get an annoying
+	 * 'BUG: sleeping function called from invalid context'
+	 * complaint from the kernel before the panic.
+	 */
+	rcu_read_unlock();
+	panic_on_oops = 1;	/* force panic */
+	wmb();
+	*killer = 1;
 }
 static struct sysrq_key_op sysrq_crash_op = {
 	.handler	= sysrq_handle_crash,
@@ -159,22 +165,6 @@ static struct sysrq_key_op sysrq_reboot_op = {
 	.action_msg	= "Resetting",
 	.enable_mask	= SYSRQ_ENABLE_BOOT,
 };
-
-#ifdef CONFIG_OPLUS_FEATURE_PANIC_FLUSH
-/* yanwu@TECH.Storage.FS.oF2FS, 2019-09-16, add for urgent flush */
-extern int panic_flush_device_cache(int timeout);
-static void sysrq_handle_flush(int key)
-{
-	panic_flush_device_cache(0);
-}
-
-static struct sysrq_key_op sysrq_flush_op = {
-	.handler	= sysrq_handle_flush,
-	.help_msg	= "flush(y)",
-	.action_msg	= "Emergency Flush",
-	.enable_mask	= SYSRQ_ENABLE_SYNC,
-};
-#endif
 
 static void sysrq_handle_sync(int key)
 {
@@ -499,12 +489,7 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	/* x: May be registered on sparc64 for global PMU dump */
 	NULL,				/* x */
 	/* y: May be registered on sparc64 for global register dump */
-#ifdef CONFIG_OPLUS_FEATURE_PANIC_FLUSH
-/* yanwu@TECH.Storage.FS.oF2FS, 2019-09-16, add for urgent flush */
-	&sysrq_flush_op,                 /* y */
-#else
 	NULL,				/* y */
-#endif
 	&sysrq_ftrace_dump_op,		/* z */
 };
 
@@ -545,8 +530,6 @@ static void __sysrq_put_key_op(int key, struct sysrq_key_op *op_p)
                 sysrq_key_table[i] = op_p;
 }
 
-extern void qcdbg_trigger_full_dump(void);
-
 void __handle_sysrq(int key, bool check_mask)
 {
 	struct sysrq_key_op *op_p;
@@ -572,7 +555,6 @@ void __handle_sysrq(int key, bool check_mask)
 		 */
 		if (!check_mask || sysrq_on_mask(op_p->enable_mask)) {
 			pr_info("%s\n", op_p->action_msg);
-			qcdbg_trigger_full_dump();
 			console_loglevel = orig_log_level;
 			op_p->handler(key);
 		} else {

@@ -27,21 +27,12 @@
 #include <linux/export.h>
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
-#include <linux/swait.h>
 #include <linux/ftrace.h>
-#include <linux/rtc.h>
 #include <trace/events/power.h>
 #include <linux/compiler.h>
 #include <linux/moduleparam.h>
-#include <linux/wakeup_reason.h>
-#include "power.h"
-#include <soc/qcom/boot_stats.h>
 
-#ifdef OPLUS_FEATURE_TP_BASIC
-//Cong.Dai@psw.bsp.tp 2018/08/30 modified for stop system enter sleep before low irq handled
-#include <soc/oplus/system/oppo_project.h>
-__attribute__((weak)) int check_touchirq_triggered(void) {return 0;}
-#endif /* OPLUS_FEATURE_TP_BASIC */
+#include "power.h"
 
 const char * const pm_labels[] = {
 	[PM_SUSPEND_TO_IDLE] = "freeze",
@@ -66,7 +57,7 @@ EXPORT_SYMBOL_GPL(pm_suspend_global_flags);
 
 static const struct platform_suspend_ops *suspend_ops;
 static const struct platform_s2idle_ops *s2idle_ops;
-static DECLARE_SWAIT_QUEUE_HEAD(s2idle_wait_head);
+static DECLARE_WAIT_QUEUE_HEAD(s2idle_wait_head);
 
 enum s2idle_states __read_mostly s2idle_state;
 static DEFINE_RAW_SPINLOCK(s2idle_lock);
@@ -100,8 +91,8 @@ static void s2idle_enter(void)
 	/* Push all the CPUs into the idle loop. */
 	wake_up_all_idle_cpus();
 	/* Make the current CPU wait so it can enter the idle loop too. */
-	swait_event(s2idle_wait_head,
-		    s2idle_state == S2IDLE_STATE_WAKE);
+	wait_event(s2idle_wait_head,
+		   s2idle_state == S2IDLE_STATE_WAKE);
 
 	cpuidle_pause();
 	put_online_cpus();
@@ -156,7 +147,6 @@ static void s2idle_loop(void)
 			break;
 
 		pm_wakeup_clear(false);
-		clear_wakeup_reasons();
 	}
 
 	pm_pr_dbg("resume from suspend-to-idle\n");
@@ -169,7 +159,7 @@ void s2idle_wake(void)
 	raw_spin_lock_irqsave(&s2idle_lock, flags);
 	if (s2idle_state > S2IDLE_STATE_NONE) {
 		s2idle_state = S2IDLE_STATE_WAKE;
-		swake_up(&s2idle_wait_head);
+		wake_up(&s2idle_wait_head);
 	}
 	raw_spin_unlock_irqrestore(&s2idle_lock, flags);
 }
@@ -205,6 +195,7 @@ static int __init mem_sleep_default_setup(char *str)
 		if (mem_sleep_labels[state] &&
 		    !strcmp(str, mem_sleep_labels[state])) {
 			mem_sleep_default = state;
+			mem_sleep_current = state;
 			break;
 		}
 
@@ -331,7 +322,6 @@ MODULE_PARM_DESC(pm_test_delay,
 
 static int suspend_test(int level)
 {
-	
 #ifdef CONFIG_PM_DEBUG
 	if (pm_test_level == level) {
 		pr_info("suspend debug: Waiting for %d second(s).\n",
@@ -371,7 +361,6 @@ static int suspend_prepare(suspend_state_t state)
 	if (!error)
 		return 0;
 
-	log_suspend_abort_reason("One or more tasks refusing to freeze");
 	suspend_stats.failed_freeze++;
 	dpm_save_failed_step(SUSPEND_FREEZE);
  Finish:
@@ -401,40 +390,20 @@ void __weak arch_suspend_enable_irqs(void)
  */
 static int suspend_enter(suspend_state_t state, bool *wakeup)
 {
-	int error, last_dev;
+	int error;
 
 	error = platform_suspend_prepare(state);
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (error)
 		goto Platform_finish;
-	#else
-	if (error) {
-		pr_info("%s platform_suspend_prepare fail\n", __func__);
-		goto Platform_finish;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	error = dpm_suspend_late(PMSG_SUSPEND);
 	if (error) {
-		last_dev = suspend_stats.last_failed_dev + REC_FAILED_NUM - 1;
-		last_dev %= REC_FAILED_NUM;
 		pr_err("late suspend of devices failed\n");
-		log_suspend_abort_reason("late suspend of %s device failed",
-					 suspend_stats.failed_devs[last_dev]);
 		goto Platform_finish;
 	}
 	error = platform_suspend_prepare_late(state);
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (error)
 		goto Devices_early_resume;
-	#else
-	if (error) {
-		pr_info("%s prepare late fail\n", __func__);
-		goto Devices_early_resume;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	if (state == PM_SUSPEND_TO_IDLE && pm_test_level != TEST_PLATFORM) {
 		s2idle_loop();
@@ -443,56 +412,22 @@ static int suspend_enter(suspend_state_t state, bool *wakeup)
 
 	error = dpm_suspend_noirq(PMSG_SUSPEND);
 	if (error) {
-		last_dev = suspend_stats.last_failed_dev + REC_FAILED_NUM - 1;
-		last_dev %= REC_FAILED_NUM;
 		pr_err("noirq suspend of devices failed\n");
-		log_suspend_abort_reason("noirq suspend of %s device failed",
-					 suspend_stats.failed_devs[last_dev]);
 		goto Platform_early_resume;
 	}
 	error = platform_suspend_prepare_noirq(state);
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (error)
 		goto Platform_wake;
-	#else
-	if (error) {
-		pr_info("%s prepare_noirq fail\n", __func__);
-		goto Platform_wake;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (suspend_test(TEST_PLATFORM))
 		goto Platform_wake;
-	#else
-	if (suspend_test(TEST_PLATFORM)) {
-		pr_info("%s test_platform fail\n", __func__);
-		goto Platform_wake;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	error = disable_nonboot_cpus();
-	if (error || suspend_test(TEST_CPUS)) {
-		log_suspend_abort_reason("Disabling non-boot cpus failed");
+	if (error || suspend_test(TEST_CPUS))
 		goto Enable_cpus;
-	}
 
 	arch_suspend_disable_irqs();
 	BUG_ON(!irqs_disabled());
-#ifdef OPLUS_FEATURE_TP_BASIC
-//Cong.Dai@psw.bsp.tp 2018/08/30 modified for stop system enter sleep before low irq handled
-	if (check_touchirq_triggered()) {
-		error = -EBUSY;
-		goto Enable_irqs;
-	}
-#endif /* OPLUS_FEATURE_TP_BASIC */
-	#ifdef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
-	pr_info("%s syscore_suspend\n", __func__);
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
-
 
 	error = syscore_suspend();
 	if (!error) {
@@ -501,7 +436,6 @@ static int suspend_enter(suspend_state_t state, bool *wakeup)
 			trace_suspend_resume(TPS("machine_suspend"),
 				state, true);
 			error = suspend_ops->enter(state);
-			update_marker("M - Start System Resume");
 			trace_suspend_resume(TPS("machine_suspend"),
 				state, false);
 		} else if (*wakeup) {
@@ -510,10 +444,6 @@ static int suspend_enter(suspend_state_t state, bool *wakeup)
 		syscore_resume();
 	}
 
-#ifdef OPLUS_FEATURE_TP_BASIC
-//Cong.Dai@psw.bsp.tp 2018/08/30 modified for stop system enter sleep before low irq handled
- Enable_irqs:
-#endif /* OPLUS_FEATURE_TP_BASIC */
 	arch_suspend_enable_irqs();
 	BUG_ON(irqs_disabled());
 
@@ -544,60 +474,29 @@ int suspend_devices_and_enter(suspend_state_t state)
 	int error;
 	bool wakeup = false;
 
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (!sleep_state_supported(state))
 		return -ENOSYS;
-	#else
-	if (!sleep_state_supported(state)) {
-		pr_info("sleep_state_supported false\n");
-		return -ENOSYS;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	pm_suspend_target_state = state;
 
 	error = platform_suspend_begin(state);
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (error)
 		goto Close;
-	#else
-	if (error) {
-		pr_info("%s platform_suspend_begin fail\n", __func__);
-		goto Close;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	suspend_console();
 	suspend_test_start();
 	error = dpm_suspend_start(PMSG_SUSPEND);
 	if (error) {
-		pr_debug("Some devices failed to suspend, or early wake event detected\n");
-		log_suspend_abort_reason(
-				"Some devices failed to suspend, or early wake event detected");
+		pr_err("Some devices failed to suspend, or early wake event detected\n");
 		goto Recover_platform;
 	}
 	suspend_test_finish("suspend devices");
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (suspend_test(TEST_DEVICES))
 		goto Recover_platform;
-	#else
-	if (suspend_test(TEST_DEVICES)) {
-		pr_info("%s TEST_DEVICES fail\n", __func__);
-		goto Recover_platform;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	do {
 		error = suspend_enter(state, &wakeup);
 	} while (!error && !wakeup && platform_suspend_again(state));
-
-	#ifdef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
-	pr_info("suspend_enter end, error:%d, wakeup:%d\n", error, wakeup);
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
  Resume_devices:
 	suspend_test_start();
@@ -630,61 +529,6 @@ static void suspend_finish(void)
 	pm_restore_console();
 }
 
-#ifdef OPLUS_BUG_STABILITY
-//Bin.Xu@BSP.Kernel.Stability,2020/4/11,add check-list screen on too slowly when press pwrkey
-/**
- * Sync the filesystem in seperate workqueue.
- * Then check it finishing or not periodically and
- * abort if any wakeup source comes in. That can reduce
- * the wakeup latency
- */
-static bool sys_sync_completed = false;
-static void sys_sync_work_func(struct work_struct *work);
-static DECLARE_WORK(sys_sync_work, sys_sync_work_func);
-static DECLARE_WAIT_QUEUE_HEAD(sys_sync_wait);
-static void sys_sync_work_func(struct work_struct *work)
-{
-	printk(KERN_INFO "PM: Syncing filesystems ... \n");
-	sys_sync();
-	sys_sync_completed = true;
-	wake_up(&sys_sync_wait);
-}
-
-static int sys_sync_queue(void)
-{
-	int work_status = work_busy(&sys_sync_work);
-
-	/*Check if the previous work still running.*/
-	if (!(work_status & WORK_BUSY_PENDING)) {
-		if (work_status & WORK_BUSY_RUNNING) {
-			while (wait_event_timeout(sys_sync_wait, sys_sync_completed,
-						msecs_to_jiffies(100)) == 0) {
-				if (pm_wakeup_pending()) {
-					pr_info("PM: Pre-Syncing abort\n");
-					goto abort;
-				}
-			}
-			pr_info("PM: Pre-Syncing done\n");
-		}
-		sys_sync_completed = false;
-		schedule_work(&sys_sync_work);
-	}
-
-	while (wait_event_timeout(sys_sync_wait, sys_sync_completed,
-					msecs_to_jiffies(100)) == 0) {
-		if (pm_wakeup_pending()) {
-			pr_info("PM: Syncing abort\n");
-			goto abort;
-		}
-	}
-
-	pr_info("PM: Syncing done\n");
-	return 0;
-abort:
-	return -EAGAIN;
-}
-#endif
-
 /**
  * enter_state - Do common work needed to enter system sleep state.
  * @state: System sleep state to enter.
@@ -706,55 +550,27 @@ static int enter_state(suspend_state_t state)
 		}
 #endif
 	} else if (!valid_state(state)) {
-		#ifdef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-		//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
-		pr_info("%s invalid_state\n", __func__);
-		#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 		return -EINVAL;
 	}
-
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (!mutex_trylock(&pm_mutex))
 		return -EBUSY;
-	#else
-	if (!mutex_trylock(&pm_mutex)) {
-		pr_info("%s mutex_trylock fail\n", __func__);
-		return -EBUSY;
-	}
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	if (state == PM_SUSPEND_TO_IDLE)
 		s2idle_begin();
 
-#ifdef OPLUS_BUG_STABILITY
-//Bin.Xu@BSP.Kernel.Stability,2020/4/11,add check-list screen on too slowly when press pwrkey
-	if (sys_sync_queue())
-		goto Unlock;
-#else
 #ifndef CONFIG_SUSPEND_SKIP_SYNC
 	trace_suspend_resume(TPS("sync_filesystems"), 0, true);
-	pr_debug("Syncing filesystems ... ");
+	pr_info("Syncing filesystems ... ");
 	sys_sync();
-	pr_debug("done.\n");
+	pr_cont("done.\n");
 	trace_suspend_resume(TPS("sync_filesystems"), 0, false);
 #endif
-#endif /* VENDOR EDIT */
 
 	pm_pr_dbg("Preparing system for sleep (%s)\n", mem_sleep_labels[state]);
 	pm_suspend_clear_flags();
 	error = suspend_prepare(state);
-	#ifndef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
 	if (error)
 		goto Unlock;
-	#else
-	if (error) {
-		pr_info("%s suspend_prepare error:%d\n", __func__, error);
-		goto Unlock;
-	}
-	pr_info("%s suspend_prepare success\n", __func__);
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
 	if (suspend_test(TEST_FREEZER))
 		goto Finish;
@@ -764,10 +580,6 @@ static int enter_state(suspend_state_t state)
 	pm_restrict_gfp_mask();
 	error = suspend_devices_and_enter(state);
 	pm_restore_gfp_mask();
-	#ifdef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-	//Nanwei.Deng@BSP.CHG.Basic 2018/05/03 modify for power debug
-	pr_info("%s suspend_devices_and_enter end\n", __func__);
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
 
  Finish:
 	events_check_enabled = false;
@@ -776,18 +588,6 @@ static int enter_state(suspend_state_t state)
  Unlock:
 	mutex_unlock(&pm_mutex);
 	return error;
-}
-
-static void pm_suspend_marker(char *annotation)
-{
-	struct timespec ts;
-	struct rtc_time tm;
-
-	getnstimeofday(&ts);
-	rtc_time_to_tm(ts.tv_sec, &tm);
-	pr_debug("PM: suspend %s %d-%02d-%02d %02d:%02d:%02d.%09lu UTC\n",
-		annotation, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-		tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec);
 }
 
 /**
@@ -804,8 +604,7 @@ int pm_suspend(suspend_state_t state)
 	if (state <= PM_SUSPEND_ON || state >= PM_SUSPEND_MAX)
 		return -EINVAL;
 
-	pm_suspend_marker("entry");
-	pr_debug("suspend entry (%s)\n", mem_sleep_labels[state]);
+	pr_info("suspend entry (%s)\n", mem_sleep_labels[state]);
 	error = enter_state(state);
 	if (error) {
 		suspend_stats.fail++;
@@ -813,9 +612,7 @@ int pm_suspend(suspend_state_t state)
 	} else {
 		suspend_stats.success++;
 	}
-	pm_suspend_marker("exit");
-	pr_debug("suspend exit\n");
-	measure_wake_up_time();
+	pr_info("suspend exit\n");
 	return error;
 }
 EXPORT_SYMBOL(pm_suspend);

@@ -158,17 +158,6 @@ trace:
 	return skb;
 }
 
-#ifdef OPLUS_FEATURE_WIFI_LIMMITBGSPEED
-//HuangJunyuan@CONNECTIVITY.WIFI.INTERNET, 2018/06/26, Add for limit speed function
-struct sk_buff *qdisc_dequeue_skb(struct Qdisc *q, bool *validate)
-{
-	int packets;
-
-	return dequeue_skb(q, validate, &packets);
-}
-EXPORT_SYMBOL(qdisc_dequeue_skb);
-#endif /* OPLUS_FEATURE_WIFI_LIMMITBGSPEED */
-
 /*
  * Transmit possibly several skbs, and handle the return status as
  * required. Owning running seqcount bit guarantees that
@@ -326,8 +315,11 @@ static void dev_watchdog(unsigned long arg)
 				}
 			}
 
-			if (some_queue_timedout)
+			if (some_queue_timedout) {
+				WARN_ONCE(1, KERN_INFO "NETDEV WATCHDOG: %s (%s): transmit queue %u timed out\n",
+				       dev->name, netdev_drivername(dev), i);
 				dev->netdev_ops->ndo_tx_timeout(dev);
+			}
 			if (!mod_timer(&dev->watchdog_timer,
 				       round_jiffies(jiffies +
 						     dev->watchdog_timeo)))

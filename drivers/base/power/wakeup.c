@@ -15,45 +15,9 @@
 #include <linux/seq_file.h>
 #include <linux/debugfs.h>
 #include <linux/pm_wakeirq.h>
-#include <linux/irq.h>
-#include <linux/interrupt.h>
-#include <linux/wakeup_reason.h>
 #include <trace/events/power.h>
-#ifdef OPLUS_FEATURE_LOGKIT
-//Yanzhen.Feng@ANDROID.DEBUG.702252, 2016/06/21, Add for Sync App and Kernel time
-#include <linux/rtc.h>
-#include <soc/oplus/system/oplus_sync_time.h>
-#endif /* OPLUS_FEATURE_LOGKIT */
-#include <linux/irq.h>
-#include <linux/interrupt.h>
-#include <linux/irqdesc.h>
-
-#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-//Nanwei.Deng@BSP.Power.Basic, 2020/07/27, add for wakelock profiler
-#include "../../drivers/soc/oplus/owakelock/oplus_wakelock_profiler_qcom.h"
-#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
-
-#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-//SunFaliang@BSP.Power.Basic, 2020/11/18, add for standby monitor
-#include <linux/proc_fs.h>
-#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
 
 #include "power.h"
-
-#ifndef CONFIG_SUSPEND
-suspend_state_t pm_suspend_target_state;
-#define pm_suspend_target_state	(PM_SUSPEND_ON)
-#endif
-
-#ifdef CONFIG_BOEFFLA_WL_BLOCKER
-#include "boeffla_wl_blocker.h"
-
-char list_wl_search[LENGTH_LIST_WL_SEARCH] = {0};
-bool wl_blocker_active = false;
-bool wl_blocker_debug = false;
-
-static void wakeup_source_deactivate(struct wakeup_source *ws);
-#endif
 
 /*
  * If set, the suspend/hibernate code will abort transitions to a sleep state
@@ -103,8 +67,6 @@ static struct wakeup_source deleted_ws = {
 	.lock =  __SPIN_LOCK_UNLOCKED(deleted_ws.lock),
 };
 
-static DEFINE_IDA(wakeup_ida);
-
 /**
  * wakeup_source_prepare - Prepare a new wakeup source for initialization.
  * @ws: Wakeup source to prepare.
@@ -128,32 +90,14 @@ EXPORT_SYMBOL_GPL(wakeup_source_prepare);
  */
 struct wakeup_source *wakeup_source_create(const char *name)
 {
- 	struct wakeup_source *ws;
-	const char *ws_name;
-	int id;
+	struct wakeup_source *ws;
 
-	ws = kzalloc(sizeof(*ws), GFP_KERNEL);
+	ws = kmalloc(sizeof(*ws), GFP_KERNEL);
 	if (!ws)
-		goto err_ws;
+		return NULL;
 
-	ws_name = kstrdup_const(name, GFP_KERNEL);
-	if (!ws_name)
-		goto err_name;
-	ws->name = ws_name;
-
-	id = ida_simple_get(&wakeup_ida, 0, 0, GFP_KERNEL);
-	if (id < 0)
-		goto err_id;
-	ws->id = id;
-
+	wakeup_source_prepare(ws, name ? kstrdup_const(name, GFP_KERNEL) : NULL);
 	return ws;
-
-err_id:
-	kfree_const(ws->name);
-err_name:
-	kfree(ws);
-err_ws:
-	return NULL;
 }
 EXPORT_SYMBOL_GPL(wakeup_source_create);
 
@@ -201,13 +145,6 @@ static void wakeup_source_record(struct wakeup_source *ws)
 	spin_unlock_irqrestore(&deleted_ws.lock, flags);
 }
 
-static void wakeup_source_free(struct wakeup_source *ws)
-{
-	ida_simple_remove(&wakeup_ida, ws->id);
-	kfree_const(ws->name);
-	kfree(ws);
-}
-
 /**
  * wakeup_source_destroy - Destroy a struct wakeup_source object.
  * @ws: Wakeup source to destroy.
@@ -221,7 +158,8 @@ void wakeup_source_destroy(struct wakeup_source *ws)
 
 	wakeup_source_drop(ws);
 	wakeup_source_record(ws);
-	wakeup_source_free(ws);
+	kfree_const(ws->name);
+	kfree(ws);
 }
 EXPORT_SYMBOL_GPL(wakeup_source_destroy);
 
@@ -239,6 +177,7 @@ void wakeup_source_add(struct wakeup_source *ws)
 	spin_lock_init(&ws->lock);
 	setup_timer(&ws->timer, pm_wakeup_timer_fn, (unsigned long)ws);
 	ws->active = false;
+	ws->last_time = ktime_get();
 
 	spin_lock_irqsave(&events_lock, flags);
 	list_add_rcu(&ws->entry, &wakeup_sources);
@@ -273,26 +212,16 @@ EXPORT_SYMBOL_GPL(wakeup_source_remove);
 
 /**
  * wakeup_source_register - Create wakeup source and add it to the list.
- * @dev: Device this wakeup source is associated with (or NULL if virtual).
  * @name: Name of the wakeup source to register.
  */
-struct wakeup_source *wakeup_source_register(struct device *dev,
-					     const char *name)
+struct wakeup_source *wakeup_source_register(const char *name)
 {
 	struct wakeup_source *ws;
-	int ret;
 
 	ws = wakeup_source_create(name);
-	if (ws) {
-		if (!dev || device_is_registered(dev)) {
-			ret = wakeup_source_sysfs_add(dev, ws);
-			if (ret) {
-				wakeup_source_free(ws);
-				return NULL;
-			}
-		}
+	if (ws)
 		wakeup_source_add(ws);
-	}
+
 	return ws;
 }
 EXPORT_SYMBOL_GPL(wakeup_source_register);
@@ -305,7 +234,6 @@ void wakeup_source_unregister(struct wakeup_source *ws)
 {
 	if (ws) {
 		wakeup_source_remove(ws);
-		wakeup_source_sysfs_remove(ws);
 		wakeup_source_destroy(ws);
 	}
 }
@@ -346,10 +274,7 @@ int device_wakeup_enable(struct device *dev)
 	if (!dev || !dev->power.can_wakeup)
 		return -EINVAL;
 
-	if (pm_suspend_target_state != PM_SUSPEND_ON)
-		dev_dbg(dev, "Suspicious %s() during system transition!\n", __func__);
-
-	ws = wakeup_source_register(dev, dev_name(dev));
+	ws = wakeup_source_register(dev_name(dev));
 	if (!ws)
 		return -ENOMEM;
 
@@ -610,11 +535,6 @@ static void wakeup_source_activate(struct wakeup_source *ws)
 			"unregistered wakeup source\n"))
 		return;
 
-		#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-		//Nanwei.Deng@BSP.Power.Basic, 2020/07/27, add for wakelock profiler
-		//wakeup_get_start_hold_time();
-		wakeup_get_start_time();
-		#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
 	ws->active = true;
 	ws->active_count++;
 	ws->last_time = ktime_get();
@@ -627,57 +547,6 @@ static void wakeup_source_activate(struct wakeup_source *ws)
 	trace_wakeup_source_activate(ws->name, cec);
 }
 
-#ifdef CONFIG_BOEFFLA_WL_BLOCKER
-// AP: Function to check if a wakelock is on the wakelock blocker list
-static bool check_for_block(struct wakeup_source *ws)
-{
-	char wakelock_name[52] = {0};
-	int length;
-
-	// if debug mode on, print every wakelock requested
-	if (wl_blocker_debug)
-		printk("Boeffla WL blocker: %s requested\n", ws->name);
-
-	// if there is no list of wakelocks to be blocked, exit without futher checking
-	if (!wl_blocker_active)
-		return false;
-
-	// only if ws structure is valid
-	if (ws)
-	{
-		// wake lock names handled have maximum length=50 and minimum=1
-		length = strlen(ws->name);
-		if ((length > 50) || (length < 1))
-			return false;
-
-		// check if wakelock is in wake lock list to be blocked
-		sprintf(wakelock_name, ";%s;", ws->name);
-
-		if(strstr(list_wl_search, wakelock_name) == NULL)
-			return false;
-
-		// wake lock is in list, print it if debug mode on
-		if (wl_blocker_debug)
-			printk("Boeffla WL blocker: %s blocked\n", ws->name);
-
-		// if it is currently active, deactivate it immediately + log in debug mode
-		if (ws->active)
-		{
-			wakeup_source_deactivate(ws);
-
-			if (wl_blocker_debug)
-				printk("Boeffla WL blocker: %s killed\n", ws->name);
-		}
-
-		// finally block it
-		return true;
-	}
-
-	// there was no valid ws structure, do not block by default
-	return false;
-}
-#endif
-
 /**
  * wakeup_source_report_event - Report wakeup event using the given source.
  * @ws: Wakeup source to report the event for.
@@ -685,10 +554,6 @@ static bool check_for_block(struct wakeup_source *ws)
  */
 static void wakeup_source_report_event(struct wakeup_source *ws, bool hard)
 {
-#ifdef CONFIG_BOEFFLA_WL_BLOCKER
-	if (!check_for_block(ws))	// AP: check if wakelock is on wakelock blocker list
-	{
-#endif
 	ws->event_count++;
 	/* This is racy, but the counter is approximate anyway. */
 	if (events_check_enabled)
@@ -699,11 +564,6 @@ static void wakeup_source_report_event(struct wakeup_source *ws, bool hard)
 
 	if (hard)
 		pm_system_wakeup();
-
-#ifdef CONFIG_BOEFFLA_WL_BLOCKER
-	}
-#endif
-
 }
 
 /**
@@ -728,7 +588,6 @@ void __pm_stay_awake(struct wakeup_source *ws)
 	spin_unlock_irqrestore(&ws->lock, flags);
 }
 EXPORT_SYMBOL_GPL(__pm_stay_awake);
-
 
 /**
  * pm_stay_awake - Notify the PM core that a wakeup event is being processed.
@@ -817,13 +676,8 @@ static void wakeup_source_deactivate(struct wakeup_source *ws)
 	trace_wakeup_source_deactivate(ws->name, cec);
 
 	split_counters(&cnt, &inpr);
-	if (!inpr && waitqueue_active(&wakeup_count_wait_queue)){
-		#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-		//Nanwei.Deng@BSP.Power.Basic, 2020/07/27, add for wakelock profiler
-		wakeup_get_end_hold_time();
-		#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
+	if (!inpr && waitqueue_active(&wakeup_count_wait_queue))
 		wake_up(&wakeup_count_wait_queue);
-	}
 }
 
 /**
@@ -957,101 +811,31 @@ void pm_wakeup_dev_event(struct device *dev, unsigned int msec, bool hard)
 }
 EXPORT_SYMBOL_GPL(pm_wakeup_dev_event);
 
-void pm_get_active_wakeup_sources(char *pending_wakeup_source, size_t max)
+void pm_print_active_wakeup_sources(void)
 {
-	struct wakeup_source *ws, *last_active_ws = NULL;
-	int len = 0;
-	bool active = false;
-	int srcuidx;
+	struct wakeup_source *ws;
+	int srcuidx, active = 0;
+	struct wakeup_source *last_activity_ws = NULL;
 
 	srcuidx = srcu_read_lock(&wakeup_srcu);
 	list_for_each_entry_rcu(ws, &wakeup_sources, entry) {
-		if (ws->active && len < max) {
-			if (!active)
-				len += scnprintf(pending_wakeup_source, max,
-						"Pending Wakeup Sources: ");
-			len += scnprintf(pending_wakeup_source + len, max - len,
-				"%s ", ws->name);
-			active = true;
+		if (ws->active) {
+			pr_debug("active wakeup source: %s\n", ws->name);
+			active = 1;
 		} else if (!active &&
-			   (!last_active_ws ||
+			   (!last_activity_ws ||
 			    ktime_to_ns(ws->last_time) >
-			    ktime_to_ns(last_active_ws->last_time))) {
-			last_active_ws = ws;
+			    ktime_to_ns(last_activity_ws->last_time))) {
+			last_activity_ws = ws;
 		}
 	}
-	if (!active && last_active_ws) {
-		scnprintf(pending_wakeup_source, max,
-				"Last active Wakeup Source: %s",
-				last_active_ws->name);
-	}
-	srcu_read_unlock(&wakeup_srcu, srcuidx);
-}
-EXPORT_SYMBOL_GPL(pm_get_active_wakeup_sources);;
 
-void pm_print_active_wakeup_sources(void)
-	{
-		struct wakeup_source *ws;
-		int srcuidx, active = 0;
-		struct wakeup_source *last_activity_ws = NULL;
-	
-		srcuidx = srcu_read_lock(&wakeup_srcu);
-		list_for_each_entry_rcu(ws, &wakeup_sources, entry) {
-			if (ws->active) {
-				pr_info("active wakeup source: %s\n", ws->name);
-	#ifdef CONFIG_BOEFFLA_WL_BLOCKER
-				if (!check_for_block(ws))	// AP: check if wakelock is on wakelock blocker list
-	#endif
-					active = 1;
-			} else if (!active &&
-				   (!last_activity_ws ||
-				    ktime_to_ns(ws->last_time) >
-				    ktime_to_ns(last_activity_ws->last_time))) {
-				last_activity_ws = ws;
-			}
-		}
-
-	if (!active && last_activity_ws) {
-		#ifdef OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG
-		//Nanwei.Deng@BSP.Power.Basic, 2020/07/27, add for wakelock profiler
-		pr_info("last active wakeup source: %s, %ld, %ld\n",
-			last_activity_ws->name, last_activity_ws->active_count, ktime_to_ms(last_activity_ws->total_time));
-		#else
+	if (!active && last_activity_ws)
 		pr_debug("last active wakeup source: %s\n",
 			last_activity_ws->name);
-		#endif /* OPLUS_FEATURE_POWERINFO_STANDBY_DEBUG */
-	}
 	srcu_read_unlock(&wakeup_srcu, srcuidx);
 }
 EXPORT_SYMBOL_GPL(pm_print_active_wakeup_sources);
-
-#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-//Nanwei.Deng@BSP.Power.Basic, 2020/07/27, add for wakelock profiler
-void get_ws_listhead(struct list_head **ws)
-{
-	if (ws)
-		*ws = &wakeup_sources;
-}
-
-void wakeup_srcu_read_lock(int *srcuidx)
-{
-	*srcuidx = srcu_read_lock(&wakeup_srcu);
-}
-
-void wakeup_srcu_read_unlock(int srcuidx)
-{
-	srcu_read_unlock(&wakeup_srcu, srcuidx);
-}
-
-bool ws_all_release(void)
-{
-	unsigned int cnt, inpr;
-
-	pr_info("Enter: %s\n", __func__);
-	split_counters(&cnt, &inpr);
-	return (!inpr) ? true : false;
-}
-#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
 
 /**
  * pm_wakeup_pending - Check if power transition in progress should be aborted.
@@ -1065,7 +849,6 @@ bool pm_wakeup_pending(void)
 {
 	unsigned long flags;
 	bool ret = false;
-	char suspend_abort[MAX_SUSPEND_ABORT_LEN];
 
 	spin_lock_irqsave(&events_lock, flags);
 	if (events_check_enabled) {
@@ -1078,12 +861,8 @@ bool pm_wakeup_pending(void)
 	spin_unlock_irqrestore(&events_lock, flags);
 
 	if (ret) {
- 		pr_debug("PM: Wakeup pending, aborting suspend\n");
+		pr_info("PM: Wakeup pending, aborting suspend\n");
 		pm_print_active_wakeup_sources();
-		pm_get_active_wakeup_sources(suspend_abort,
-					     MAX_SUSPEND_ABORT_LEN);
-		log_suspend_abort_reason(suspend_abort);
-		pr_debug("PM: %s\n", suspend_abort);
 	}
 
 	return ret || atomic_read(&pm_abort_suspend) > 0;
@@ -1110,26 +889,7 @@ void pm_wakeup_clear(bool reset)
 
 void pm_system_irq_wakeup(unsigned int irq_number)
 {
-	struct irq_desc *desc;
-	const char *name = "null";
-
 	if (pm_wakeup_irq == 0) {
-		if (msm_show_resume_irq_mask) {
-			desc = irq_to_desc(irq_number);
-			if (desc == NULL)
-				name = "stray irq";
-			else if (desc->action && desc->action->name)
-				name = desc->action->name;
-
-			pr_warn("%s: %d triggered %s\n", __func__,
-					irq_number, name);
-
-			#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-			//Nanwei.Deng@BSP.Power.Basic, 2020/07/27, add for wakelock profiler
-			pr_info("%s: resume caused by irq=%d, name=%s\n", __func__, irq_number, name);
-			wakeup_reasons_statics(name, WS_CNT_POWERKEY|WS_CNT_RTCALARM);
-			#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
-		}
 		pm_wakeup_irq = irq_number;
 		pm_system_wakeup();
 	}
@@ -1264,7 +1024,7 @@ static int print_wakeup_source_stats(struct seq_file *m,
 		active_time = 0;
 	}
 
-	seq_printf(m, "%-32s\t%lu\t\t%lu\t\t%lu\t\t%lu\t\t%lld\t\t%lld\t\t%lld\t\t%lld\t\t%lld\n",
+	seq_printf(m, "%-12s\t%lu\t\t%lu\t\t%lu\t\t%lu\t\t%lld\t\t%lld\t\t%lld\t\t%lld\t\t%lld\n",
 		   ws->name, active_count, ws->event_count,
 		   ws->wakeup_count, ws->expire_count,
 		   ktime_to_ms(active_time), ktime_to_ms(total_time),
@@ -1285,7 +1045,7 @@ static int wakeup_sources_stats_show(struct seq_file *m, void *unused)
 	struct wakeup_source *ws;
 	int srcuidx;
 
-	seq_puts(m, "name\t\t\t\t\tactive_count\tevent_count\twakeup_count\t"
+	seq_puts(m, "name\t\tactive_count\tevent_count\twakeup_count\t"
 		"expire_count\tactive_since\ttotal_time\tmax_time\t"
 		"last_change\tprevent_suspend_time\n");
 
@@ -1310,27 +1070,12 @@ static const struct file_operations wakeup_sources_stats_fops = {
 	.read = seq_read,
 	.llseek = seq_lseek,
 	.release = single_release,
-#ifdef OPLUS_FEATURE_LOGKIT
-//Yanzhen.Feng@ANDROID.DEBUG.702252, 2016/06/21, Add for Sync App and Kernel time
-	.write          = watchdog_write,
-#endif /* OPLUS_FEATURE_LOGKIT */
 };
 
 static int __init wakeup_sources_debugfs_init(void)
 {
-	#ifndef OPLUS_FEATURE_LOGKIT
-	//Yanzhen.Feng@ANDROID.DEBUG.702252, 2016/06/21,  Modify for Sync App and Kernel time
 	wakeup_sources_stats_dentry = debugfs_create_file("wakeup_sources",
 			S_IRUGO, NULL, NULL, &wakeup_sources_stats_fops);
-	#else /* OPLUS_FEATURE_LOGKIT */
-	wakeup_sources_stats_dentry = debugfs_create_file("wakeup_sources",
-			S_IRUGO| S_IWUGO, NULL, NULL, &wakeup_sources_stats_fops);
-	#endif /* OPLUS_FEATURE_LOGKIT */
-
-	#ifdef OPLUS_FEATURE_POWERINFO_STANDBY
-	//SunFaliang@BSP.Power.Basic, 2020/11/18, add for standby monitor
-	proc_create_data("wakeup_sources", 0444, NULL, &wakeup_sources_stats_fops, NULL);
-	#endif /* OPLUS_FEATURE_POWERINFO_STANDBY */
 	return 0;
 }
 

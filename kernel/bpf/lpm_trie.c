@@ -166,59 +166,20 @@ static size_t longest_prefix_match(const struct lpm_trie *trie,
 				   const struct lpm_trie_node *node,
 				   const struct bpf_lpm_trie_key *key)
 {
-	u32 limit = min(node->prefixlen, key->prefixlen);
-	u32 prefixlen = 0, i = 0;
+	size_t prefixlen = 0;
+	size_t i;
 
-	BUILD_BUG_ON(offsetof(struct lpm_trie_node, data) % sizeof(u32));
-	BUILD_BUG_ON(offsetof(struct bpf_lpm_trie_key, data) % sizeof(u32));
+	for (i = 0; i < trie->data_size; i++) {
+		size_t b;
 
-#if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && defined(CONFIG_64BIT)
+		b = 8 - fls(node->data[i] ^ key->data[i]);
+		prefixlen += b;
 
-	/* data_size >= 16 has very small probability.
-	 * We do not use a loop for optimal code generation.
-	 */
-	if (trie->data_size >= 8) {
-		u64 diff = be64_to_cpu(*(__be64 *)node->data ^
-				       *(__be64 *)key->data);
+		if (prefixlen >= node->prefixlen || prefixlen >= key->prefixlen)
+			return min(node->prefixlen, key->prefixlen);
 
-		prefixlen = 64 - fls64(diff);
-		if (prefixlen >= limit)
-			return limit;
-		if (diff)
-			return prefixlen;
-		i = 8;
-	}
-#endif
-
-	while (trie->data_size >= i + 4) {
-		u32 diff = be32_to_cpu(*(__be32 *)&node->data[i] ^
-				       *(__be32 *)&key->data[i]);
-
-		prefixlen += 32 - fls(diff);
-		if (prefixlen >= limit)
-			return limit;
-		if (diff)
-			return prefixlen;
-		i += 4;
-	}
-
-	if (trie->data_size >= i + 2) {
-		u16 diff = be16_to_cpu(*(__be16 *)&node->data[i] ^
-				       *(__be16 *)&key->data[i]);
-
-		prefixlen += 16 - fls(diff);
-		if (prefixlen >= limit)
-			return limit;
-		if (diff)
-			return prefixlen;
-		i += 2;
-	}
-
-	if (trie->data_size >= i + 1) {
-		prefixlen += 8 - fls(node->data[i] ^ key->data[i]);
-
-		if (prefixlen >= limit)
-			return limit;
+		if (b < 8)
+			break;
 	}
 
 	return prefixlen;
@@ -230,6 +191,9 @@ static void *trie_lookup_elem(struct bpf_map *map, void *_key)
 	struct lpm_trie *trie = container_of(map, struct lpm_trie, map);
 	struct lpm_trie_node *node, *found = NULL;
 	struct bpf_lpm_trie_key *key = _key;
+
+	if (key->prefixlen > trie->max_prefixlen)
+		return NULL;
 
 	/* Start walking the trie from the root node ... */
 
@@ -445,8 +409,7 @@ static int trie_delete_elem(struct bpf_map *map, void *key)
 #define LPM_KEY_SIZE_MAX	LPM_KEY_SIZE(LPM_DATA_SIZE_MAX)
 #define LPM_KEY_SIZE_MIN	LPM_KEY_SIZE(LPM_DATA_SIZE_MIN)
 
-#define LPM_CREATE_FLAG_MASK	(BPF_F_NO_PREALLOC | BPF_F_NUMA_NODE |	\
-				 BPF_F_RDONLY | BPF_F_WRONLY)
+#define LPM_CREATE_FLAG_MASK	(BPF_F_NO_PREALLOC | BPF_F_NUMA_NODE)
 
 static struct bpf_map *trie_alloc(union bpf_attr *attr)
 {
@@ -548,102 +511,9 @@ out:
 	kfree(trie);
 }
 
-static int trie_get_next_key(struct bpf_map *map, void *_key, void *_next_key)
+static int trie_get_next_key(struct bpf_map *map, void *key, void *next_key)
 {
-	struct lpm_trie_node *node, *next_node = NULL, *parent, *search_root;
-	struct lpm_trie *trie = container_of(map, struct lpm_trie, map);
-	struct bpf_lpm_trie_key *key = _key, *next_key = _next_key;
-	struct lpm_trie_node **node_stack = NULL;
-	int err = 0, stack_ptr = -1;
-	unsigned int next_bit;
-	size_t matchlen = 0;
-
-	/* The get_next_key follows postorder. For the 4 node example in
-	 * the top of this file, the trie_get_next_key() returns the following
-	 * one after another:
-	 *   192.168.0.0/24
-	 *   192.168.1.0/24
-	 *   192.168.128.0/24
-	 *   192.168.0.0/16
-	 *
-	 * The idea is to return more specific keys before less specific ones.
-	 */
-
-	/* Empty trie */
-	search_root = rcu_dereference(trie->root);
-	if (!search_root)
-		return -ENOENT;
-
-	/* For invalid key, find the leftmost node in the trie */
-	if (!key || key->prefixlen > trie->max_prefixlen)
-		goto find_leftmost;
-
-	node_stack = kmalloc_array(trie->max_prefixlen + 1,
-				   sizeof(struct lpm_trie_node *),
-				   GFP_ATOMIC | __GFP_NOWARN);
-	if (!node_stack)
-		return -ENOMEM;
-
-	/* Try to find the exact node for the given key */
-	for (node = search_root; node;) {
-		node_stack[++stack_ptr] = node;
-		matchlen = longest_prefix_match(trie, node, key);
-		if (node->prefixlen != matchlen ||
-		    node->prefixlen == key->prefixlen)
-			break;
-
-		next_bit = extract_bit(key->data, node->prefixlen);
-		node = rcu_dereference(node->child[next_bit]);
-	}
-	if (!node || node->prefixlen != matchlen ||
-	    (node->flags & LPM_TREE_NODE_FLAG_IM))
-		goto find_leftmost;
-
-	/* The node with the exactly-matching key has been found,
-	 * find the first node in postorder after the matched node.
-	 */
-	node = node_stack[stack_ptr];
-	while (stack_ptr > 0) {
-		parent = node_stack[stack_ptr - 1];
-		if (rcu_dereference(parent->child[0]) == node) {
-			search_root = rcu_dereference(parent->child[1]);
-			if (search_root)
-				goto find_leftmost;
-		}
-		if (!(parent->flags & LPM_TREE_NODE_FLAG_IM)) {
-			next_node = parent;
-			goto do_copy;
-		}
-
-		node = parent;
-		stack_ptr--;
-	}
-
-	/* did not find anything */
-	err = -ENOENT;
-	goto free_stack;
-
-find_leftmost:
-	/* Find the leftmost non-intermediate node, all intermediate nodes
-	 * have exact two children, so this function will never return NULL.
-	 */
-	for (node = search_root; node;) {
-		if (node->flags & LPM_TREE_NODE_FLAG_IM) {
-			node = rcu_dereference(node->child[0]);
-		} else {
-			next_node = node;
-			node = rcu_dereference(node->child[0]);
-			if (!node)
-				node = rcu_dereference(next_node->child[1]);
-		}
-	}
-do_copy:
-	next_key->prefixlen = next_node->prefixlen;
-	memcpy((void *)next_key + offsetof(struct bpf_lpm_trie_key, data),
-	       next_node->data, trie->data_size);
-free_stack:
-	kfree(node_stack);
-	return err;
+	return -ENOTSUPP;
 }
 
 const struct bpf_map_ops trie_map_ops = {
